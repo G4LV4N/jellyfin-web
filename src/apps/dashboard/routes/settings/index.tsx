@@ -38,6 +38,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     config.CachePath = formData.get('CachePath')?.toString();
     config.MetadataPath = formData.get('MetadataPath')?.toString();
     config.QuickConnectAvailable = formData.get('QuickConnectAvailable')?.toString() === 'on';
+    (config as Record<string, unknown>).EnableContentDownloadingByDefault = formData.get('EnableContentDownloadingByDefault')?.toString() === 'on';
     config.LibraryScanFanoutConcurrency = parseInt(formData.get('LibraryScanFanoutConcurrency')?.toString() || '0', 10);
     config.ParallelImageEncodingLimit = parseInt(formData.get('ParallelImageEncodingLimit')?.toString() || '0', 10);
 
@@ -228,6 +229,20 @@ export const Component = () => {
                                         />
                                     }
                                     label={globalize.translate('EnableQuickConnect')}
+                                />
+                            </FormControl>
+
+                            <Typography variant='h2'>{globalize.translate('DownloadManager')}</Typography>
+
+                            <FormControl>
+                                <FormControlLabel
+                                    control={
+                                        <Checkbox
+                                            name='EnableContentDownloadingByDefault'
+                                            defaultChecked={(config as Record<string, unknown>).EnableContentDownloadingByDefault !== false}
+                                        />
+                                    }
+                                    label='Allow content downloading by default for new users'
                                 />
                             </FormControl>
 
