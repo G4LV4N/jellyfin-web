@@ -14,10 +14,25 @@ const DISPLAY_PREFERENCES_ID = 'usersettings';
 // TODO: We should really update the client ID at some point
 const CLIENT_ID = 'emby';
 
+function saveDisplayPrefsNow(instance) {
+    if (!instance.currentApiClient || !instance.displayPrefs || !instance.currentUserId) {
+        return Promise.resolve();
+    }
+
+    const userId = instance.currentUserId;
+    return instance.currentApiClient
+        .updateDisplayPreferences(DISPLAY_PREFERENCES_ID, instance.displayPrefs, userId, CLIENT_ID)
+        .then(() => {
+            void queryClient.invalidateQueries({
+                queryKey: [ 'User', userId, 'DisplayPreferences', DISPLAY_PREFERENCES_ID, CLIENT_ID ]
+            });
+        });
+}
+
 function onSaveTimeout() {
     const self = this;
     self.saveTimeout = null;
-    self.currentApiClient.updateDisplayPreferences(DISPLAY_PREFERENCES_ID, self.displayPrefs, self.currentUserId, CLIENT_ID);
+    void saveDisplayPrefsNow(self);
 }
 
 function saveServerPreferences(instance) {
@@ -117,6 +132,20 @@ export class UserSettings {
         }
 
         return result;
+    }
+
+    /**
+     * Immediately persist any pending display preference changes and refresh cached queries.
+     * @return {Promise<void>} Promise resolving when the save completes.
+     */
+    flush() {
+        if (this.saveTimeout) {
+            clearTimeout(this.saveTimeout);
+            this.saveTimeout = null;
+            return saveDisplayPrefsNow(this);
+        }
+
+        return Promise.resolve();
     }
 
     /**
@@ -723,6 +752,7 @@ export const currentSettings = new UserSettings;
 // Wrappers for non-ES6 modules and backward compatibility
 export const setUserInfo = currentSettings.setUserInfo.bind(currentSettings);
 export const set = currentSettings.set.bind(currentSettings);
+export const flush = currentSettings.flush.bind(currentSettings);
 export const get = currentSettings.get.bind(currentSettings);
 export const serverConfig = currentSettings.serverConfig.bind(currentSettings);
 export const allowedAudioChannels = currentSettings.allowedAudioChannels.bind(currentSettings);

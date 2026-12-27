@@ -293,17 +293,67 @@ function getLandingScreenOptionsHtml(type, userValue) {
     }).join('');
 }
 
+function getSectionOptionList() {
+    return [
+        { value: 'smalllibrarytiles', label: globalize.translate('HeaderMyMedia') },
+        { value: 'librarybuttons', label: globalize.translate('HeaderMyMediaSmall') },
+        { value: 'activerecordings', label: globalize.translate('HeaderActiveRecordings') },
+        { value: 'resume', label: globalize.translate('HeaderContinueWatching') },
+        { value: 'resumeaudio', label: globalize.translate('HeaderContinueListening') },
+        { value: 'resumebook', label: globalize.translate('HeaderContinueReading') },
+        { value: 'latestmedia', label: globalize.translate('HeaderLatestMedia') },
+        { value: 'nextup', label: globalize.translate('NextUp') },
+        { value: 'livetv', label: globalize.translate('LiveTV') },
+        { value: 'recentlyreleasedmovies', label: 'Recently Released Movies' },
+        { value: 'recentlyreleasedtv', label: 'Recently Released TV (Episodes)' },
+        { value: 'recentlyreleasedshows', label: 'Recently Released TV (Shows)' },
+        { value: 'favorites', label: 'Favorites (All)' },
+        { value: 'favoritesmovies', label: 'Favorites (Movies)' },
+        { value: 'favoritesshows', label: 'Favorites (Shows)' },
+        { value: 'favoritesbooks', label: 'Favorites (Books & Comics)' },
+        { value: 'favoritesmusic', label: 'Favorites (Music)' },
+        { value: 'collections', label: 'Collections' },
+        { value: 'playlists', label: 'Playlists' },
+        { value: 'none', label: globalize.translate('None') }
+    ];
+}
+
+function renderHomeSectionSelects(context) {
+    const container = context.querySelector('.homeSectionsList');
+    if (!container) return;
+
+    const options = getSectionOptionList();
+    let html = '';
+
+    for (let i = 1; i <= numConfigurableSections; i++) {
+        const label = globalize.translate('LabelHomeScreenSectionValue', i);
+        html += `<div class="homeSectionSlot" data-section-index="${i - 1}">`;
+        html += '<div class="selectContainer">';
+        html += `<select is="emby-select" class="selectHomeSection" id="selectHomeSection${i}" data-section-index="${i - 1}" label="${escapeHtml(label)}">`;
+        for (const opt of options) {
+            html += `<option value="${opt.value}">${escapeHtml(opt.label)}</option>`;
+        }
+        html += '</select>';
+        html += '</div>';
+        html += '</div>';
+    }
+
+    container.innerHTML = html;
+}
+
 function renderViewOrder(context, user, result) {
+    const excludes = user.Configuration.MyMediaExcludes || [];
     let html = '';
 
     html += result.Items.map((view) => {
+        const isVisible = !excludes.includes(view.Id);
         let currentHtml = '';
 
-        currentHtml += `<div class="listItem viewItem" data-viewid="${view.Id}">`;
+        currentHtml += `<div class="listItem viewItem" data-viewid="${view.Id}" style="display:flex;align-items:center;gap:0.75em;flex-wrap:wrap;">`;
 
-        currentHtml += '<span class="material-icons listItemIcon folder_open" aria-hidden="true"></span>';
+        currentHtml += '<span class="material-icons listItemIcon folder_open" aria-hidden="true" style="flex-shrink:0;"></span>';
 
-        currentHtml += '<div class="listItemBody">';
+        currentHtml += '<div class="listItemBody" style="flex:1 1 auto;min-width:8em;padding-right:0.5em;">';
 
         currentHtml += '<div>';
         currentHtml += escapeHtml(view.Name);
@@ -311,8 +361,15 @@ function renderViewOrder(context, user, result) {
 
         currentHtml += '</div>';
 
+        currentHtml += '<label class="checkboxContainer" style="width:auto;margin:0 0.5em 0 auto;display:inline-flex;align-items:center;white-space:nowrap;flex-shrink:0;">';
+        currentHtml += `<input type="checkbox" is="emby-checkbox" class="chkOrderIncludeInMyMedia" data-folderid="${view.Id}"${isVisible ? ' checked="checked"' : ''} />`;
+        currentHtml += `<span>${globalize.translate('DisplayInMyMedia')}</span>`;
+        currentHtml += '</label>';
+
+        currentHtml += '<div style="display:inline-flex;align-items:center;flex-shrink:0;">';
         currentHtml += `<button type="button" is="paper-icon-button-light" class="btnViewItemUp btnViewItemMove autoSize" title="${globalize.translate('Up')}"><span class="material-icons keyboard_arrow_up" aria-hidden="true"></span></button>`;
         currentHtml += `<button type="button" is="paper-icon-button-light" class="btnViewItemDown btnViewItemMove autoSize" title="${globalize.translate('Down')}"><span class="material-icons keyboard_arrow_down" aria-hidden="true"></span></button>`;
+        currentHtml += '</div>';
 
         currentHtml += '</div>';
 
@@ -326,17 +383,12 @@ function updateHomeSectionValues(context, userSettings) {
     for (let i = 1; i <= numConfigurableSections; i++) {
         const select = context.querySelector(`#selectHomeSection${i}`);
         const defaultValue = homeSections.getDefaultSection(i - 1);
-
-        const option = select.querySelector(`option[value="${defaultValue}"]`) || select.querySelector('option[value=""]');
-
         const userValue = userSettings.get(`homesection${i - 1}`);
 
-        if (option) option.value = '';
-
-        if (userValue === defaultValue || !userValue) {
-            select.value = '';
-        } else {
+        if (userValue && select.querySelector(`option[value="${userValue}"]`)) {
             select.value = userValue;
+        } else {
+            select.value = defaultValue;
         }
     }
 
@@ -418,9 +470,10 @@ function loadForm(context, user, userSettings, apiClient) {
 
     updateHomeSectionValues(context, userSettings);
 
+    const api = ServerConnections.getApi(apiClient.serverId());
     const promise1 = queryClient
         .fetchQuery(getUserViewsQuery(
-            ServerConnections.getApi(apiClient.serverId()),
+            api,
             {
                 userId: user.Id,
                 includeHidden: true
@@ -487,9 +540,16 @@ async function saveUser(context, user, userSettingsInstance, apiClient) {
         return i.getAttribute('data-folderid');
     });
 
-    user.Configuration.MyMediaExcludes = getCheckboxItems('.chkIncludeInMyMedia', context, false).map(i => {
-        return i.getAttribute('data-folderid');
-    });
+    const orderCheckboxes = context.querySelectorAll('.chkOrderIncludeInMyMedia');
+    if (orderCheckboxes.length) {
+        user.Configuration.MyMediaExcludes = getCheckboxItems('.chkOrderIncludeInMyMedia', context, false).map(i => {
+            return i.getAttribute('data-folderid');
+        });
+    } else {
+        user.Configuration.MyMediaExcludes = getCheckboxItems('.chkIncludeInMyMedia', context, false).map(i => {
+            return i.getAttribute('data-folderid');
+        });
+    }
 
     user.Configuration.GroupedFolders = getCheckboxItems('.chkGroupFolder', context, true).map(i => {
         return i.getAttribute('data-folderid');
@@ -507,21 +567,20 @@ async function saveUser(context, user, userSettingsInstance, apiClient) {
 
     userSettingsInstance.set('tvhome', context.querySelector('.selectTVHomeScreen').value);
 
-    userSettingsInstance.set('homesection0', context.querySelector('#selectHomeSection1').value);
-    userSettingsInstance.set('homesection1', context.querySelector('#selectHomeSection2').value);
-    userSettingsInstance.set('homesection2', context.querySelector('#selectHomeSection3').value);
-    userSettingsInstance.set('homesection3', context.querySelector('#selectHomeSection4').value);
-    userSettingsInstance.set('homesection4', context.querySelector('#selectHomeSection5').value);
-    userSettingsInstance.set('homesection5', context.querySelector('#selectHomeSection6').value);
-    userSettingsInstance.set('homesection6', context.querySelector('#selectHomeSection7').value);
-    userSettingsInstance.set('homesection7', context.querySelector('#selectHomeSection8').value);
-    userSettingsInstance.set('homesection8', context.querySelector('#selectHomeSection9').value);
-    userSettingsInstance.set('homesection9', context.querySelector('#selectHomeSection10').value);
+    for (i = 1; i <= numConfigurableSections; i++) {
+        const idx = i - 1;
+        const val = context.querySelector(`#selectHomeSection${i}`).value;
+        userSettingsInstance.set(`homesection${idx}`, val);
+    }
 
     const selectLandings = context.querySelectorAll('.selectLanding');
     for (i = 0, length = selectLandings.length; i < length; i++) {
         const selectLanding = selectLandings[i];
         userSettingsInstance.set(`landing-${selectLanding.getAttribute('data-folderid')}`, selectLanding.value);
+    }
+
+    if (typeof userSettingsInstance.flush === 'function') {
+        await userSettingsInstance.flush();
     }
 
     await apiClient.updateUserConfiguration(user.Id, user.Configuration);
@@ -567,9 +626,31 @@ function onSubmit(e) {
 }
 
 function onChange(e) {
+    const context = e.currentTarget || document;
+    const chkOrderInclude = dom.parentWithClass(e.target, 'chkOrderIncludeInMyMedia');
+    if (chkOrderInclude) {
+        const folderId = chkOrderInclude.getAttribute('data-folderid');
+        const perLibChk = context.querySelector(`.chkIncludeInMyMedia[data-folderid="${folderId}"]`);
+        if (perLibChk) {
+            perLibChk.checked = chkOrderInclude.checked;
+            const section = dom.parentWithClass(perLibChk, 'verticalSection');
+            const fldIncludeInLatest = section ? section.querySelector('.fldIncludeInLatest') : null;
+            if (fldIncludeInLatest) {
+                fldIncludeInLatest.classList.toggle('hide', !chkOrderInclude.checked);
+            }
+        }
+        return;
+    }
+
     const chkIncludeInMyMedia = dom.parentWithClass(e.target, 'chkIncludeInMyMedia');
     if (!chkIncludeInMyMedia) {
         return;
+    }
+
+    const folderId = chkIncludeInMyMedia.getAttribute('data-folderid');
+    const orderChk = context.querySelector(`.chkOrderIncludeInMyMedia[data-folderid="${folderId}"]`);
+    if (orderChk) {
+        orderChk.checked = chkIncludeInMyMedia.checked;
     }
 
     const section = dom.parentWithClass(chkIncludeInMyMedia, 'verticalSection');
@@ -584,12 +665,8 @@ function onChange(e) {
 }
 
 function embed(options, self) {
-    let workingTemplate = template;
-    for (let i = 1; i <= numConfigurableSections; i++) {
-        workingTemplate = workingTemplate.replace(`{section${i}label}`, globalize.translate('LabelHomeScreenSectionValue', i));
-    }
-
-    options.element.innerHTML = globalize.translateHtml(workingTemplate, 'core');
+    options.element.innerHTML = globalize.translateHtml(template, 'core');
+    renderHomeSectionSelects(options.element);
 
     options.element.querySelector('.viewOrderList').addEventListener('click', onSectionOrderListClick);
     options.element.querySelector('form').addEventListener('submit', onSubmit.bind(self));

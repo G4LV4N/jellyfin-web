@@ -7,6 +7,7 @@ import Dashboard from 'utils/dashboard';
 import { queryClient } from 'utils/query/queryClient';
 
 import { loadRecordings } from './sections/activeRecordings';
+import { isCustomHomeSection, loadCustomSection } from './sections/customSection';
 import { loadLibraryButtons } from './sections/libraryButtons';
 import { loadLibraryTiles } from './sections/libraryTiles';
 import { loadLiveTV } from './sections/liveTv';
@@ -170,7 +171,11 @@ function loadSection(page, apiClient, user, userSettings, userViews, section, in
             loadLibraryTiles(elem, userViews, options);
             break;
         default:
-            elem.innerHTML = '';
+            if (isCustomHomeSection(section)) {
+                loadCustomSection(elem, apiClient, userSettings, section, index, options);
+            } else {
+                elem.innerHTML = '';
+            }
     }
 
     return Promise.resolve();

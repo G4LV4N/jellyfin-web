@@ -10,7 +10,18 @@ export enum HomeSectionType {
     LatestMedia = 'latestmedia',
     NextUp = 'nextup',
     LiveTv = 'livetv',
-    ResumeBook = 'resumebook'
+    ResumeBook = 'resumebook',
+    RecentlyReleasedMovies = 'recentlyreleasedmovies',
+    RecentlyReleasedTv = 'recentlyreleasedtv',
+    RecentlyReleasedShows = 'recentlyreleasedshows',
+    Favorites = 'favorites',
+    FavoritesMovies = 'favoritesmovies',
+    FavoritesShows = 'favoritesshows',
+    FavoritesBooks = 'favoritesbooks',
+    FavoritesMusic = 'favoritesmusic',
+    Collections = 'collections',
+    Playlists = 'playlists',
+    Genre = 'genre'
 }
 
 // NOTE: This needs to match the server defaults
