@@ -21,3 +21,15 @@ config.json
 
 # environment related
 .envrc
+
+# MyJellyfin release packaging & secrets
+*.jks
+*.keystore
+*.pfx
+*.p12
+signing.properties
+local.properties
+release-package/
+releases/
+*.apk
+*.zip

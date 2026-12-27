@@ -1,6 +1,8 @@
 <h1 align="center">Jellyfin Web</h1>
 <h3 align="center">Part of the <a href="https://jellyfin.org">Jellyfin Project</a></h3>
 
+> **MyJellyfin Fork:** Prebuilt Windows Portable + Android releases matching this branch are published at [G4LV4N/jellyfin/releases](https://github.com/G4LV4N/jellyfin/releases). Unofficial personal fork — not affiliated with or supported by the official Jellyfin team.
+
 ---
 
 <p align="center">
