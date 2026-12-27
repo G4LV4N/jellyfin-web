@@ -8,23 +8,146 @@
     flex-direction: column;
 }
 
+.bookOsdBottomWrap {
+    display: flex;
+    flex-direction: column;
+    pointer-events: auto;
+    transition: opacity 200ms linear;
+    transform: translateZ(0);
+}
+
 .bookOsdRow {
     display: flex;
     justify-content: flex-start;
     align-items: center;
-    height: 5vh;
+    min-height: 5vh;
     padding: 0 0.8vw;
-    background-color: var(--jf-palette-AppBar-defaultBg);
+    background-color: var(--jf-palette-AppBar-defaultBg, rgba(18, 18, 22, 0.92));
+    color: var(--jf-palette-text-primary, #f5f5f5);
     pointer-events: auto;
-    transition: all 200ms linear;
-    // force WebKit to promote the element onto its own compositor layer for opacity on iOS
+    transition: opacity 200ms linear;
     transform: translateZ(0);
 }
 
-// TODO disable landscape on mobile devices
+.bookOsdScrubberRow {
+    min-height: 2.2rem;
+    gap: 0.75rem;
+    padding: 0.35rem 1.2rem;
+    border-top: 1px solid var(--jf-palette-divider, rgba(255, 255, 255, 0.12));
+}
+
+.bookOsdPageLabel,
+.bookOsdPageCounter {
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--jf-palette-text-secondary, rgba(255, 255, 255, 0.78));
+    white-space: nowrap;
+}
+
+.bookOsdPageCounter {
+    margin-right: 0.5rem;
+}
+
+.bookOsdBadge {
+    margin-left: 0.65rem;
+    padding: 0.15rem 0.45rem;
+    border-radius: 0.25rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    background-color: var(--jf-palette-primary-main, #00a4dc);
+    color: var(--jf-palette-primary-contrastText, #fff);
+    white-space: nowrap;
+}
+
+.bookOsdSettingsPopover {
+    position: absolute;
+    right: 1rem;
+    bottom: 5.5rem;
+    width: min(20rem, calc(100vw - 2rem));
+    max-height: 65vh;
+    overflow-y: auto;
+    padding: 0.95rem 1rem;
+    border-radius: 0.6rem;
+    background-color: var(--jf-palette-background-paper, rgba(24, 24, 30, 0.96));
+    color: var(--jf-palette-text-primary, #f5f5f5);
+    border: 1px solid var(--jf-palette-divider, rgba(255, 255, 255, 0.14));
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+    pointer-events: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.bookOsdSettingGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.bookOsdSettingLabel {
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--jf-palette-text-secondary, rgba(255, 255, 255, 0.72));
+}
+
+.bookOsdChipRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.bookOsdChip {
+    appearance: none;
+    border: 1px solid var(--jf-palette-divider, rgba(255, 255, 255, 0.2));
+    background-color: transparent;
+    color: var(--jf-palette-text-primary, #f5f5f5);
+    border-radius: 0.35rem;
+    padding: 0.32rem 0.65rem;
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+
+    &:hover {
+        background-color: var(--jf-palette-action-hover, rgba(255, 255, 255, 0.08));
+    }
+
+    &.is-active {
+        background-color: var(--jf-palette-primary-main, #00a4dc);
+        border-color: var(--jf-palette-primary-main, #00a4dc);
+        color: var(--jf-palette-primary-contrastText, #fff);
+    }
+}
+
+.bookOsdCheckboxRow {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.84rem;
+    cursor: pointer;
+    margin-top: 0.2rem;
+}
+
+.bookOsdSlider {
+    width: 100%;
+    accent-color: var(--jf-palette-primary-main, #00a4dc);
+    cursor: pointer;
+}
+
+.bookOsdPageSlider {
+    flex: 1;
+}
+
 @media (orientation: landscape) and (max-width: 60em) {
     .bookOsdRow {
-        height: 10vh;
+        min-height: 10vh;
+    }
+
+    .bookOsdScrubberRow {
+        min-height: 2rem;
     }
 }
 
@@ -33,7 +156,7 @@
 }
 
 .bookOsdTitle {
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     margin-left: 0.35rem;
     font-weight: 600;
     overflow: hidden;

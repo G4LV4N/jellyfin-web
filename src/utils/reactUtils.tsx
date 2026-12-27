@@ -35,6 +35,41 @@ export const renderComponent = <P extends object> (
     return () => setTimeout(() => root.unmount());
 };
 
+/**
+ * Mount a React component once on a DOM element and return `update` / `unmount` helpers.
+ * Updating props re-renders on the same React root without unmounting or losing state.
+ */
+export const mountComponent = <P extends object> (
+    Component: FC<P>,
+    initialProps: P,
+    element: HTMLElement
+) => {
+    const root = createRoot(element);
+    let unmounted = false;
+
+    const render = (props: P) => {
+        if (unmounted) return;
+        flushSync(() => {
+            root.render(
+                <RootContext>
+                    <Component {...props} />
+                </RootContext>
+            );
+        });
+    };
+
+    render(initialProps);
+
+    return {
+        update: render,
+        unmount: () => {
+            if (unmounted) return;
+            unmounted = true;
+            setTimeout(() => root.unmount());
+        }
+    };
+};
+
 /** Component that syncs the MUI theme with our user theme. */
 const CustomThemeProvider: FC<PropsWithChildren> = ({ children }) => {
     const { theme } = useUserTheme();

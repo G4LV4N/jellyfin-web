@@ -4,6 +4,12 @@ import { Archive } from 'libarchive.js';
 import { PluginType } from 'constants/pluginType';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 import screenSaverManager from 'scripts/screensavermanager';
+import {
+    fetchBookExtendedMetadata,
+    fetchBookPages,
+    getBookPageImageUrl,
+    isRightToLeftDirection
+} from 'utils/bookApi';
 
 import loading from '../../components/loading/loading';
 import dialogHelper from '../../components/dialogHelper/dialogHelper';
@@ -12,14 +18,12 @@ import { appRouter } from '../../components/router/appRouter';
 import * as userSettings from '../../scripts/settings/userSettings';
 import BookOsd from '../bookPlayer/BookOsd/BookOsd';
 import Events from '../../utils/events.ts';
-import { renderComponent } from '../../utils/reactUtils';
+import { mountComponent } from '../../utils/reactUtils';
 
 import 'material-design-icons-iconfont';
 import './style.scss';
 
-// supported book file extensions
 const FILE_EXTENSIONS = ['.cbr', '.cbt', '.cbz', '.cb7'];
-// the comic book archive supports any kind of image format as it's just a zip archive
 const IMAGE_FORMATS = ['jpg', 'jpeg', 'jpe', 'jif', 'jfif', 'jfi', 'png', 'avif', 'gif', 'bmp', 'dib', 'tiff', 'tif', 'webp'];
 
 export class ComicsPlayer {
@@ -28,24 +32,47 @@ export class ComicsPlayer {
         this.type = PluginType.MediaPlayer;
         this.id = 'comicsplayer';
         this.priority = 1;
-        this.imageMap = new Map();
+        this.pageUrls = [];
+        this.currentPage = 0;
+        this.pageCount = 0;
+        this.isManga = false;
+        this.preloadedUrls = new Set();
 
         this.previous = this.previous.bind(this);
         this.next = this.next.bind(this);
-        this.onDirChanged = this.onDirChanged.bind(this);
-        this.onViewChanged = this.onViewChanged.bind(this);
-
+        this.seekPage = this.seekPage.bind(this);
+        this.setReadingMode = this.setReadingMode.bind(this);
+        this.setPagesPerView = this.setPagesPerView.bind(this);
+        this.setCoverOffset = this.setCoverOffset.bind(this);
+        this.setScaleMode = this.setScaleMode.bind(this);
         this.onDialogClosed = this.onDialogClosed.bind(this);
         this.onWindowKeyDown = this.onWindowKeyDown.bind(this);
         this.toggleFullscreen = this.toggleFullscreen.bind(this);
+        this.onWebtoonScroll = this.onWebtoonScroll.bind(this);
+        this.onPointerDown = this.onPointerDown.bind(this);
+        this.onPointerUp = this.onPointerUp.bind(this);
+        this.onViewportClick = this.onViewportClick.bind(this);
+        this.onDragStart = this.onDragStart.bind(this);
     }
 
     play(options) {
+        this.isStopping = false;
         this.currentPage = 0;
         this.pageCount = 0;
+        this.pageUrls = [];
+        this.isManga = false;
+        this.preloadedUrls.clear();
 
-        const mediaSourceId = options.items[0].Id;
-        this.comicsPlayerSettings = userSettings.getComicsPlayerSettings(mediaSourceId);
+        const itemId = options.items[0].Id;
+        const stored = userSettings.getComicsPlayerSettings(itemId) || {};
+        this.comicsPlayerSettings = {
+            langDir: stored.langDir || 'ltr',
+            readingMode: stored.readingMode || (stored.langDir === 'rtl' ? 'rtl' : 'ltr'),
+            pagesPerView: stored.pagesPerView === 2 ? 2 : 1,
+            coverOffset: typeof stored.coverOffset === 'boolean' ? stored.coverOffset : true,
+            scaleMode: stored.scaleMode || 'fit-screen',
+            hasExplicitMode: Boolean(stored.readingMode || stored.hasExplicitMode)
+        };
 
         screenSaverManager.block();
         const elem = this.createMediaElement(options);
@@ -53,28 +80,34 @@ export class ComicsPlayer {
     }
 
     stop() {
-        this.unbindEvents();
-        this.unmountBookOsd?.();
-        screenSaverManager.unblock();
+        if (this.isStopping) return;
+        this.isStopping = true;
 
-        const stopInfo = {
-            src: this.item
-        };
+        try {
+            this.unbindEvents();
+            this.bookOsdController?.unmount();
+            this.bookOsdController = null;
+            screenSaverManager.unblock();
 
-        Events.trigger(this, 'stopped', [stopInfo]);
+            if (this.item) {
+                Events.trigger(this, 'stopped', [{ src: this.item }]);
+                userSettings.setComicsPlayerSettings(this.comicsPlayerSettings, this.item.Id);
+            }
 
-        const mediaSourceId = this.item.Id;
-        userSettings.setComicsPlayerSettings(this.comicsPlayerSettings, mediaSourceId);
+            this.archiveSource?.release();
+            this.archiveSource = null;
 
-        this.archiveSource?.release();
-
-        const elem = this.mediaElement;
-        if (elem) {
-            dialogHelper.close(elem);
+            const elem = this.mediaElement;
             this.mediaElement = null;
-        }
+            if (elem) {
+                elem.removeEventListener('close', this.onDialogClosed);
+                dialogHelper.close(elem);
+            }
 
-        loading.hide();
+            loading.hide();
+        } finally {
+            this.isStopping = false;
+        }
     }
 
     destroy() {
@@ -113,230 +146,442 @@ export class ComicsPlayer {
         this.stop();
     }
 
-    onDirChanged() {
-        let langDir = this.comicsPlayerSettings.langDir;
-
-        if (!langDir || langDir === 'ltr') {
-            langDir = 'rtl';
-        } else {
-            langDir = 'ltr';
-        }
-
-        this.changeLanguageDirection(langDir);
-
-        this.comicsPlayerSettings.langDir = langDir;
-    }
-
-    changeLanguageDirection(langDir) {
-        const currentPage = this.currentPage;
-
-        this.swiperInstance.changeLanguageDirection(langDir);
-        this.reload(currentPage);
-    }
-
-    onViewChanged() {
-        let view = this.comicsPlayerSettings.pagesPerView;
-
-        if (!view || view === 1) {
-            view = 2;
-        } else {
-            view = 1;
-        }
-
-        this.changeView(view);
-
-        this.comicsPlayerSettings.pagesPerView = view;
-    }
-
-    changeView(view) {
-        const currentPage = this.currentPage;
-
-        this.swiperInstance.params.slidesPerView = view;
-        this.swiperInstance.params.slidesPerGroup = view;
-
-        this.reload(currentPage);
-    }
-
-    reload(currentPage) {
-        const effect = this.swiperInstance.params.effect;
-
-        this.swiperInstance.params.effect = 'none';
-        this.swiperInstance.update();
-
-        this.swiperInstance.slideNext();
-        this.swiperInstance.slidePrev();
-
-        if (this.currentPage != currentPage) {
-            this.swiperInstance.slideTo(currentPage);
-            this.swiperInstance.update();
-        }
-
-        this.swiperInstance.params.effect = effect;
-        this.swiperInstance.update();
-    }
-
-    onWindowKeyDown(e) {
-        // Skip modified keys
-        if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
-
-        const key = keyboardnavigation.getKeyName(e);
-        if (key === 'Escape') {
-            e.preventDefault();
-            this.stop();
-        }
+    toggleFullscreen() {
+        // Re-render current viewport scaling cleanly after fullscreen transition
+        setTimeout(() => this.renderViewer(), 150);
     }
 
     bindEvents() {
-        this.mediaElement?.addEventListener('close', this.onDialogClosed, { once: true });
-        document.addEventListener('keydown', this.onWindowKeyDown);
+        window.addEventListener('keydown', this.onWindowKeyDown);
+        window.addEventListener('popstate', this.onDialogClosed);
+        const container = this.mediaElement?.querySelector('.comicsReaderViewport');
+        if (container) {
+            container.addEventListener('scroll', this.onWebtoonScroll, { passive: true });
+            container.addEventListener('pointerdown', this.onPointerDown, { passive: true });
+            container.addEventListener('pointerup', this.onPointerUp, { passive: true });
+            container.addEventListener('click', this.onViewportClick);
+            container.addEventListener('dragstart', this.onDragStart);
+        }
     }
 
     unbindEvents() {
-        this.mediaElement?.removeEventListener('close', this.onDialogClosed);
-        document.removeEventListener('keydown', this.onWindowKeyDown);
+        window.removeEventListener('keydown', this.onWindowKeyDown);
+        window.removeEventListener('popstate', this.onDialogClosed);
+        const container = this.mediaElement?.querySelector('.comicsReaderViewport');
+        if (container) {
+            container.removeEventListener('scroll', this.onWebtoonScroll);
+            container.removeEventListener('pointerdown', this.onPointerDown);
+            container.removeEventListener('pointerup', this.onPointerUp);
+            container.removeEventListener('click', this.onViewportClick);
+            container.removeEventListener('dragstart', this.onDragStart);
+        }
     }
 
-    toggleFullscreen() {
-        setTimeout(() => this.swiperInstance?.update(), 200);
+    onDragStart(event) {
+        event.preventDefault();
+    }
+
+    onPointerDown(event) {
+        if (event.button && event.button !== 0) return;
+        this.pointerStartX = event.clientX;
+        this.pointerStartY = event.clientY;
+        this.dragTurnedPage = false;
+    }
+
+    onPointerUp(event) {
+        if (this.comicsPlayerSettings.readingMode === 'webtoon') return;
+        if (typeof this.pointerStartX !== 'number') return;
+
+        const dx = event.clientX - this.pointerStartX;
+        const dy = event.clientY - this.pointerStartY;
+        this.pointerStartX = null;
+        this.pointerStartY = null;
+
+        if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+
+        this.dragTurnedPage = true;
+        const isRtl = this.comicsPlayerSettings.readingMode === 'rtl';
+        if (dx < 0) {
+            isRtl ? this.previous() : this.next();
+        } else {
+            isRtl ? this.next() : this.previous();
+        }
+    }
+
+    onViewportClick(event) {
+        if (this.dragTurnedPage) {
+            this.dragTurnedPage = false;
+            event.stopPropagation();
+            return;
+        }
+
+        if (this.comicsPlayerSettings.readingMode === 'webtoon') return;
+
+        const viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
+        const viewportW = window.innerWidth || document.documentElement.clientWidth || 0;
+        if (viewportH <= 0 || viewportW <= 0) return;
+
+        // Top 20% and bottom 20% are reserved for showing/interacting with the BookOsd toolbars
+        const inEdgeZone = event.clientY <= viewportH * 0.2 || event.clientY >= viewportH * 0.8;
+        if (inEdgeZone) return;
+
+        const ratioX = event.clientX / viewportW;
+        const isRtl = this.comicsPlayerSettings.readingMode === 'rtl';
+
+        if (ratioX <= 0.3) {
+            event.stopPropagation();
+            isRtl ? this.next() : this.previous();
+        } else if (ratioX >= 0.7) {
+            event.stopPropagation();
+            isRtl ? this.previous() : this.next();
+        }
+        // Middle 40% bubbles to BookOsd so clicking the main viewing area hides the toolbars
+    }
+
+    onWindowKeyDown(e) {
+        if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+        const key = keyboardnavigation.getKeyName(e);
+        const isRtl = this.comicsPlayerSettings.readingMode === 'rtl';
+
+        switch (key) {
+            case 'ArrowRight':
+            case 'Right':
+            case 'KeyL':
+                e.preventDefault();
+                isRtl ? this.previous() : this.next();
+                break;
+            case 'ArrowLeft':
+            case 'Left':
+            case 'KeyJ':
+                e.preventDefault();
+                isRtl ? this.next() : this.previous();
+                break;
+            case 'Home':
+                e.preventDefault();
+                this.seekPage(0);
+                break;
+            case 'End':
+                e.preventDefault();
+                this.seekPage(Math.max(0, this.pageCount - 1));
+                break;
+            case 'Escape':
+                this.stop();
+                break;
+            default:
+                break;
+        }
+    }
+
+    setReadingMode(mode) {
+        this.comicsPlayerSettings.readingMode = mode;
+        this.comicsPlayerSettings.langDir = mode === 'rtl' ? 'rtl' : 'ltr';
+        this.comicsPlayerSettings.hasExplicitMode = true;
+        userSettings.setComicsPlayerSettings(this.comicsPlayerSettings, this.item.Id);
+        this.renderViewer();
+        this.mountBookOsd();
+    }
+
+    setPagesPerView(pages) {
+        this.comicsPlayerSettings.pagesPerView = pages;
+        userSettings.setComicsPlayerSettings(this.comicsPlayerSettings, this.item.Id);
+        this.renderViewer();
+        this.mountBookOsd();
+    }
+
+    setCoverOffset(enabled) {
+        this.comicsPlayerSettings.coverOffset = enabled;
+        userSettings.setComicsPlayerSettings(this.comicsPlayerSettings, this.item.Id);
+        this.renderViewer();
+        this.mountBookOsd();
+    }
+
+    setScaleMode(mode) {
+        this.comicsPlayerSettings.scaleMode = mode;
+        userSettings.setComicsPlayerSettings(this.comicsPlayerSettings, this.item.Id);
+        this.renderViewer();
+        this.mountBookOsd();
+    }
+
+    getVisibleIndices() {
+        if (this.pageCount === 0) return [];
+        const { readingMode, pagesPerView, coverOffset } = this.comicsPlayerSettings;
+        if (readingMode === 'webtoon' || pagesPerView === 1) {
+            return [this.currentPage];
+        }
+
+        // Offset cover page so page 0 renders alone and pages (1,2), (3,4)... pair naturally
+        if (coverOffset && this.currentPage === 0) {
+            return [0];
+        }
+
+        const start = coverOffset && this.currentPage % 2 === 0 ?
+            Math.max(1, this.currentPage - 1) :
+            this.currentPage;
+
+        if (start + 1 < this.pageCount) {
+            return readingMode === 'rtl' ? [start + 1, start] : [start, start + 1];
+        }
+
+        return [start];
+    }
+
+    stepSpread(delta) {
+        if (this.pageCount === 0) return;
+        const { pagesPerView, coverOffset } = this.comicsPlayerSettings;
+        let nextPage = this.currentPage;
+
+        if (pagesPerView === 1) {
+            nextPage = this.currentPage + delta;
+        } else if (delta > 0) {
+            if (coverOffset && this.currentPage === 0) {
+                nextPage = 1;
+            } else {
+                const start = coverOffset && this.currentPage % 2 === 0 ? this.currentPage - 1 : this.currentPage;
+                nextPage = start + 2;
+            }
+        } else if (delta < 0) {
+            if (coverOffset && this.currentPage <= 2) {
+                nextPage = 0;
+            } else {
+                const start = coverOffset && this.currentPage % 2 === 0 ? this.currentPage - 1 : this.currentPage;
+                nextPage = Math.max(0, start - 2);
+            }
+        }
+
+        this.seekPage(nextPage);
+    }
+
+    next() {
+        this.stepSpread(1);
+    }
+
+    previous() {
+        this.stepSpread(-1);
+    }
+
+    seekPage(pageIndex) {
+        if (this.pageCount <= 0) return;
+        const clamped = Math.max(0, Math.min(this.pageCount - 1, Number(pageIndex)));
+        this.currentPage = clamped;
+
+        if (this.comicsPlayerSettings.readingMode === 'webtoon') {
+            const target = this.mediaElement?.querySelector(`[data-page-index="${clamped}"]`);
+            target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+            this.renderViewer();
+        }
+
+        this.preloadNeighbors(clamped);
+        this.mountBookOsd();
+        Events.trigger(this, 'pause');
+    }
+
+    preloadNeighbors(pageIndex) {
+        for (let offset = -1; offset <= 3; offset++) {
+            const idx = pageIndex + offset;
+            if (idx < 0 || idx >= this.pageUrls.length) continue;
+            const url = this.pageUrls[idx];
+            if (!url || this.preloadedUrls.has(url)) continue;
+            this.preloadedUrls.add(url);
+            const img = new Image();
+            img.src = url;
+        }
+    }
+
+    onWebtoonScroll() {
+        if (this.comicsPlayerSettings.readingMode !== 'webtoon') return;
+        const viewport = this.mediaElement?.querySelector('.comicsReaderViewport');
+        if (!viewport) return;
+
+        const imgs = viewport.querySelectorAll('[data-page-index]');
+        const centerY = viewport.getBoundingClientRect().top + viewport.clientHeight * 0.35;
+        let closestIndex = this.currentPage;
+
+        for (const el of imgs) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top <= centerY && rect.bottom >= centerY) {
+                closestIndex = Number(el.getAttribute('data-page-index'));
+                break;
+            }
+        }
+
+        if (closestIndex !== this.currentPage) {
+            this.currentPage = closestIndex;
+            this.preloadNeighbors(closestIndex);
+            this.mountBookOsd();
+            Events.trigger(this, 'pause');
+        }
+    }
+
+    renderViewer() {
+        const viewport = this.mediaElement?.querySelector('.comicsReaderViewport');
+        if (!viewport) return;
+
+        const { readingMode, scaleMode, pagesPerView } = this.comicsPlayerSettings;
+        viewport.className = `comicsReaderViewport mode-${readingMode} scale-${scaleMode} pages-${pagesPerView}`;
+
+        if (readingMode === 'webtoon') {
+            viewport.innerHTML = this.pageUrls.map((url, idx) =>
+                `<img src="${url}" data-page-index="${idx}" draggable="false" loading="${Math.abs(idx - this.currentPage) <= 3 ? 'eager' : 'lazy'}" class="comicsPageImg" alt="Page ${idx + 1}" />`
+            ).join('');
+            const target = viewport.querySelector(`[data-page-index="${this.currentPage}"]`);
+            target?.scrollIntoView({ block: 'start' });
+            return;
+        }
+
+        const visible = this.getVisibleIndices();
+        const spreadHtml = visible.map((idx) =>
+            `<img src="${this.pageUrls[idx]}" data-page-index="${idx}" draggable="false" class="comicsPageImg" alt="Page ${idx + 1}" />`
+        ).join('');
+
+        viewport.innerHTML = `<div class="comicsSpread">${spreadHtml}</div>`;
+    }
+
+    mountBookOsd() {
+        if (!this.mediaElement || !this.item) return;
+        const mountNode = this.mediaElement.querySelector('#bookOsdMount');
+        if (!mountNode) return;
+
+        const props = {
+            item: this.item,
+            onExit: this.onDialogClosed,
+            onPrevious: this.comicsPlayerSettings.readingMode === 'rtl' ? this.next : this.previous,
+            onNext: this.comicsPlayerSettings.readingMode === 'rtl' ? this.previous : this.next,
+            onToggleFullscreen: this.toggleFullscreen,
+            currentPage: this.currentPage,
+            totalPages: this.pageCount,
+            onSeekPage: this.seekPage,
+            readingMode: this.comicsPlayerSettings.readingMode,
+            onReadingModeChange: this.setReadingMode,
+            pagesPerView: this.comicsPlayerSettings.pagesPerView,
+            onPagesPerViewChange: this.setPagesPerView,
+            coverOffset: this.comicsPlayerSettings.coverOffset,
+            onCoverOffsetChange: this.setCoverOffset,
+            scaleMode: this.comicsPlayerSettings.scaleMode,
+            onScaleModeChange: this.setScaleMode,
+            isManga: this.isManga
+        };
+
+        if (this.bookOsdController) {
+            this.bookOsdController.update(props);
+        } else {
+            this.bookOsdController = mountComponent(BookOsd, props, mountNode);
+        }
     }
 
     createMediaElement(options) {
-        let elem = this.mediaElement;
-        if (elem) {
-            return elem;
+        if (this.mediaElement && this.mediaElement.isConnected && this.mediaElement.classList.contains('opened')) {
+            this.item = options.items[0];
+            this.mountBookOsd();
+            return this.mediaElement;
         }
 
-        elem = document.getElementById('comicsPlayer');
-        if (!elem) {
-            elem = dialogHelper.createDialog({
-                exitAnimationDuration: 400,
-                size: 'fullscreen',
-                autoFocus: false,
-                scrollY: false,
-                exitAnimation: 'fadeout',
-                removeOnClose: true
-            });
-
-            elem.id = 'comicsPlayer';
-            elem.classList.add('slideshowDialog');
-            elem.innerHTML = `<div id="bookOsdMount"></div><div dir=${this.comicsPlayerSettings.langDir} class="slideshowSwiperContainer">
-                                <div class="swiper-wrapper"></div>
-                                <div class="swiper-pagination"></div>
-                            </div>`;
-
-            dialogHelper.open(elem);
+        // Clean up any stale or closing dialog left behind after browser Back navigation
+        const stale = document.getElementById('comicsPlayer');
+        if (stale) {
+            stale.removeEventListener('close', this.onDialogClosed);
+            stale.remove();
         }
+        this.bookOsdController?.unmount();
+        this.bookOsdController = null;
+
+        const elem = dialogHelper.createDialog({
+            exitAnimationDuration: 250,
+            size: 'fullscreen',
+            autoFocus: false,
+            scrollY: false,
+            exitAnimation: 'fadeout',
+            removeOnClose: true
+        });
+
+        elem.id = 'comicsPlayer';
+        elem.innerHTML = '<div id="bookOsdMount"></div><div class="comicsReaderViewport"></div>';
+        elem.addEventListener('close', this.onDialogClosed);
+
+        dialogHelper.open(elem);
 
         this.mediaElement = elem;
-        this.unmountBookOsd = renderComponent(BookOsd, {
-            item: options.items[0],
-            onExit: this.onDialogClosed,
-            onPrevious: this.previous,
-            onNext: this.next,
-            onToggleDirection: this.onDirChanged,
-            onToggleLayout: this.onViewChanged,
-            onToggleFullscreen: this.toggleFullscreen
-        }, elem.querySelector('#bookOsdMount'));
-
-        this.bindEvents();
+        this.item = options.items[0];
+        this.mountBookOsd();
         return elem;
     }
 
-    setCurrentSrc(elem, options) {
+    async setCurrentSrc(elem, options) {
         const item = options.items[0];
         this.item = item;
         this.streamInfo = {
             started: true,
             ended: false,
             item: this.item,
-            mediaSource: {
-                Id: item.Id
-            }
+            mediaSource: { Id: item.Id }
         };
 
         loading.show();
-
-        Archive.init({
-            workerUrl: appRouter.baseUrl() + '/libraries/worker-bundle.js'
-        });
-
         const api = ServerConnections.getApi(item.ServerId);
         if (!api) {
+            loading.hide();
             console.error('[ComicsPlayer] no Api instance available for server', item.ServerId);
             return;
         }
 
-        const downloadUrl = getLibraryApi(api).getDownloadUrl({ itemId: item.Id });
-        this.archiveSource = new ArchiveSource(downloadUrl);
+        this.currentPage = Math.max(0, Math.floor((options.startPositionTicks || 0) / 10000));
 
-        //eslint-disable-next-line import/no-unresolved
-        import('swiper/css/bundle');
+        // Prefer the backend page-by-page streaming API (no full archive download required)
+        try {
+            const [pagesResult, extMeta] = await Promise.all([
+                fetchBookPages(api, item.Id),
+                fetchBookExtendedMetadata(api, item.Id).catch(() => null)
+            ]);
 
-        return this.archiveSource.load()
-            // eslint-disable-next-line import/no-unresolved
-            .then(() => import('swiper/bundle'))
-            .then(({ Swiper }) => {
+            if (pagesResult && pagesResult.pageCount > 0) {
+                this.pageCount = pagesResult.pageCount;
+                this.isManga = Boolean(extMeta?.isManga || pagesResult.isManga || isRightToLeftDirection(pagesResult.readingDirection));
+
+                if (!this.comicsPlayerSettings.hasExplicitMode && this.isManga) {
+                    this.comicsPlayerSettings.readingMode = 'rtl';
+                    this.comicsPlayerSettings.langDir = 'rtl';
+                }
+
+                this.pageUrls = Array.from(
+                    { length: pagesResult.pageCount },
+                    (_, i) => getBookPageImageUrl(api, item.Id, i)
+                );
+                this.currentSrc = () => this.pageUrls[this.currentPage] || '';
+                this.currentPage = Math.min(this.currentPage, Math.max(0, this.pageCount - 1));
+
                 loading.hide();
+                this.bindEvents();
+                this.renderViewer();
+                this.preloadNeighbors(this.currentPage);
+                this.mountBookOsd();
+                return;
+            }
+        } catch (err) {
+            console.warn('[ComicsPlayer] Page API unavailable, falling back to archive download', err);
+        }
 
-                this.pageCount = this.archiveSource.urls.length;
-                this.currentPage = options.startPositionTicks / 10000 || 0;
-                this.currentSrc = () => downloadUrl;
-
-                this.swiperInstance = new Swiper(elem.querySelector('.slideshowSwiperContainer'), {
-                    direction: 'horizontal',
-                    // loop is disabled due to the lack of Swiper support in virtual slides
-                    loop: false,
-                    zoom: {
-                        minRatio: 1,
-                        toggle: true,
-                        containerClass: 'slider-zoom-container'
-                    },
-                    autoplay: false,
-                    keyboard: {
-                        enabled: true
-                    },
-                    preloadImages: true,
-                    slidesPerView: this.comicsPlayerSettings.pagesPerView,
-                    slidesPerGroup: this.comicsPlayerSettings.pagesPerView,
-                    slidesPerColumn: 1,
-                    initialSlide: this.currentPage,
-                    pagination: {
-                        el: '.swiper-pagination',
-                        clickable: true,
-                        type: 'fraction'
-                    },
-                    // reduces memory consumption for large libraries while allowing preloading of images
-                    virtual: {
-                        slides: this.archiveSource.urls,
-                        cache: true,
-                        renderSlide: this.getImgFromUrl,
-                        addSlidesBefore: 1,
-                        addSlidesAfter: 1
-                    }
-                });
-
-                // save current page ( a page is an image file inside the archive )
-                this.swiperInstance.on('slideChange', () => {
-                    this.currentPage = this.swiperInstance.activeIndex;
-                    Events.trigger(this, 'pause');
-                });
+        // Automatic fallback to client-side libarchive.js if backend /Pages returned 404/unsupported
+        try {
+            Archive.init({
+                workerUrl: appRouter.baseUrl() + '/libraries/worker-bundle.js'
             });
-    }
+            const downloadUrl = getLibraryApi(api).getDownloadUrl({ itemId: item.Id });
+            this.archiveSource = new ArchiveSource(downloadUrl);
+            await this.archiveSource.load();
 
-    next() {
-        this.swiperInstance?.slideNext();
-    }
+            this.pageUrls = this.archiveSource.urls;
+            this.pageCount = this.pageUrls.length;
+            this.currentSrc = () => downloadUrl;
+            this.currentPage = Math.min(this.currentPage, Math.max(0, this.pageCount - 1));
 
-    previous() {
-        this.swiperInstance?.slidePrev();
-    }
-
-    getImgFromUrl(url) {
-        return `<div class="swiper-slide">
-                   <div class="slider-zoom-container">
-                       <img src="${url}" class="swiper-slide-img">
-                   </div>
-               </div>`;
+            loading.hide();
+            this.bindEvents();
+            this.renderViewer();
+            this.mountBookOsd();
+        } catch (fallbackErr) {
+            loading.hide();
+            console.error('[ComicsPlayer] Failed to load comic archive', fallbackErr);
+        }
     }
 
     canPlayMediaType(mediaType) {
@@ -344,7 +589,8 @@ export class ComicsPlayer {
     }
 
     canPlayItem(item) {
-        return item.Path && FILE_EXTENSIONS.some(ext => item.Path.endsWith(ext));
+        const lower = (item.Path || '').toLowerCase();
+        return Boolean(lower) && FILE_EXTENSIONS.some(ext => lower.endsWith(ext));
     }
 }
 
@@ -357,41 +603,29 @@ class ArchiveSource {
 
     async load() {
         const res = await fetch(this.url);
-        if (!res.ok) {
-            return;
-        }
+        if (!res.ok) return;
 
         const blob = await res.blob();
         this.archive = await Archive.open(blob);
-        this.raw = await this.archive.getFilesArray();
         await this.archive.extractFiles();
+        this.files = await this.archive.getFilesArray();
 
-        let files = await this.archive.getFilesArray();
-
-        // metadata files and files without a file extension should not be considered as a page
-        files = files.filter((file) => {
-            const name = file.file.name;
-            const index = name.lastIndexOf('.');
-            return index !== -1 && IMAGE_FORMATS.includes(name.slice(index + 1).toLowerCase());
-        });
-        files.sort((a, b) => {
-            if (a.file.name < b.file.name) {
-                return -1;
-            } else {
-                return 1;
-            }
+        this.files = this.files.filter((file) => {
+            const name = file.file.name || '';
+            const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+            return IMAGE_FORMATS.includes(ext) && !name.includes('__MACOSX') && !name.startsWith('.');
         });
 
-        for (const file of files) {
-            const url = URL.createObjectURL(file.file);
-            this.urls.push(url);
-        }
+        this.files.sort((a, b) => a.file.name.localeCompare(b.file.name, undefined, { numeric: true, sensitivity: 'base' }));
+        this.urls = this.files.map((item) => URL.createObjectURL(item.file));
     }
 
     release() {
-        this.files = [];
-        this.urls.forEach(URL.revokeObjectURL);
+        for (const url of this.urls) {
+            URL.revokeObjectURL(url);
+        }
         this.urls = [];
+        this.files = [];
     }
 }
 

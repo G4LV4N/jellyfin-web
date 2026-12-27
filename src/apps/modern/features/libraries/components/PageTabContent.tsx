@@ -1,9 +1,11 @@
 import React, { type FC } from 'react';
 
+import { CollectionType } from '@jellyfin/sdk/lib/generated-client/models/collection-type';
 import type { ParentId } from 'types/library';
 import { LibraryTab } from 'types/libraryTab';
 import type { LibraryTabContent } from 'types/libraryTabContent';
 
+import BookSeriesView from './BookSeriesView';
 import GenresView from './GenresView';
 import GuideView from './GuideView';
 import ItemsView from './ItemsView';
@@ -61,6 +63,12 @@ const PageTabContent: FC<PageTabContentProps> = ({ parentId, currentTab }) => {
     if (currentTab.viewType === LibraryTab.Guide) {
         return (
             <GuideView />
+        );
+    }
+
+    if (currentTab.viewType === LibraryTab.Series && currentTab.collectionType === CollectionType.Books) {
+        return (
+            <BookSeriesView />
         );
     }
 

@@ -14,7 +14,7 @@ import BookOsd from './BookOsd/BookOsd';
 import { translateHtml } from '../../lib/globalize';
 import * as userSettings from '../../scripts/settings/userSettings';
 import Events from '../../utils/events.ts';
-import { renderComponent } from '../../utils/reactUtils';
+import { mountComponent } from '../../utils/reactUtils';
 
 import 'material-design-icons-iconfont';
 import '../../elements/emby-button/paper-icon-button-light';
@@ -23,12 +23,25 @@ import html from './template.html';
 import './style.scss';
 
 const THEMES = {
-    'dark': { 'body': { 'color': '#d8dadc', 'background': '#000' } },
-    'sepia': { 'body': { 'color': '#d8a262', 'background': '#000' } },
-    'light': { 'body': { 'color': '#000', 'background': '#fff' } }
+    dark: {
+        body: { color: '#e4e6eb', background: '#111216' }
+    },
+    sepia: {
+        body: { color: '#433422', background: '#f4ecd8' }
+    },
+    light: {
+        body: { color: '#141414', background: '#ffffff' }
+    }
 };
 const THEME_ORDER = ['dark', 'sepia', 'light'];
-const FONT_SIZES = ['x-small', 'small', 'medium', 'large', 'x-large'];
+const DEFAULT_EPUB_SETTINGS = {
+    flow: 'paginated',
+    theme: 'dark',
+    fontSize: 100,
+    lineHeight: 1.6,
+    margin: 32,
+    columns: 1
+};
 
 export class BookPlayer {
     constructor() {
@@ -37,17 +50,16 @@ export class BookPlayer {
         this.id = 'bookplayer';
         this.priority = 1;
         this.THEMES = THEMES;
-        if (!userSettings.theme() || userSettings.theme() === 'dark') {
-            this.theme = 'dark';
-        } else {
-            this.theme = 'light';
-        }
+        const defaultTheme = (!userSettings.theme() || userSettings.theme() === 'dark') ? 'dark' : 'light';
+        this.epubSettings = { ...DEFAULT_EPUB_SETTINGS, theme: defaultTheme };
+        this.theme = this.epubSettings.theme;
         this.onDialogClosed = this.onDialogClosed.bind(this);
         this.openTableOfContents = this.openTableOfContents.bind(this);
         this.rotateTheme = this.rotateTheme.bind(this);
         this.setTheme = this.setTheme.bind(this);
         this.increaseFontSize = this.increaseFontSize.bind(this);
         this.decreaseFontSize = this.decreaseFontSize.bind(this);
+        this.applyEpubSettings = this.applyEpubSettings.bind(this);
         this.previous = this.previous.bind(this);
         this.next = this.next.bind(this);
         this.onWindowKeyDown = this.onWindowKeyDown.bind(this);
@@ -56,6 +68,7 @@ export class BookPlayer {
     }
 
     play(options) {
+        this.isStopping = false;
         this.progress = 0;
         this.cancellationToken = false;
         this.loaded = false;
@@ -67,37 +80,47 @@ export class BookPlayer {
     }
 
     stop() {
-        this.unbindEvents();
-        this.unmountBookOsd();
-        screenSaverManager.unblock();
+        if (this.isStopping) return;
+        this.isStopping = true;
 
-        const stopInfo = {
-            src: this.item
-        };
+        try {
+            this.unbindEvents();
+            this.bookOsdController?.unmount();
+            this.bookOsdController = null;
+            screenSaverManager.unblock();
 
-        Events.trigger(this, 'stopped', [stopInfo]);
+            const stopInfo = {
+                src: this.item
+            };
 
-        const elem = this.mediaElement;
-        const tocElement = this.tocElement;
-        const rendition = this.rendition;
+            Events.trigger(this, 'stopped', [stopInfo]);
 
-        if (elem) {
-            dialogHelper.close(elem);
+            const elem = this.mediaElement;
+            const tocElement = this.tocElement;
+            const rendition = this.rendition;
             this.mediaElement = null;
-        }
-
-        if (tocElement) {
-            tocElement.destroy();
             this.tocElement = null;
-        }
+            this.rendition = null;
 
-        if (rendition) {
-            rendition.destroy();
-        }
+            if (elem) {
+                elem.removeEventListener('close', this.onDialogClosed);
+                dialogHelper.close(elem);
+            }
 
-        // hide loader in case player was not fully loaded yet
-        loading.hide();
-        this.cancellationToken = true;
+            if (tocElement) {
+                tocElement.destroy();
+            }
+
+            if (rendition) {
+                rendition.destroy();
+            }
+
+            // hide loader in case player was not fully loaded yet
+            loading.hide();
+            this.cancellationToken = true;
+        } finally {
+            this.isStopping = false;
+        }
     }
 
     destroy() {
@@ -198,6 +221,7 @@ export class BookPlayer {
 
     unbindEvents() {
         document.removeEventListener('keydown', this.onWindowKeyDown);
+        window.removeEventListener('popstate', this.onDialogClosed);
         this.rendition?.off('keydown', this.onWindowKeyDown);
         this.mediaElement?.removeEventListener('close', this.onDialogClosed);
 
@@ -224,43 +248,77 @@ export class BookPlayer {
     setTheme(theme, fontSize) {
         if (!this.loaded) return;
 
-        this.theme = theme;
-        this.fontSize = fontSize;
+        const nextTheme = theme || this.epubSettings.theme;
+        const nextFontSize = typeof fontSize === 'number' ? fontSize : this.epubSettings.fontSize;
+        this.applyEpubSettings({
+            ...this.epubSettings,
+            theme: nextTheme,
+            fontSize: nextFontSize
+        });
+    }
 
-        // TODO add styles to other elements when we can reliably determine when to apply them
-        const active = THEMES[theme];
+    applyEpubSettings(nextSettings) {
+        const flowChanged = nextSettings.flow !== this.epubSettings.flow;
+        const columnsChanged = nextSettings.columns !== this.epubSettings.columns;
+        this.epubSettings = { ...nextSettings };
+        this.theme = this.epubSettings.theme;
 
-        // force this style on all text only when the user has opted to change the default
-        // many epub files will apply font size to individual elements and thus ignore a value on document body
-        if (fontSize !== undefined) {
-            active['a, p, div, li, span'] = { 'font-size': `${fontSize} !important` };
+        if (!this.loaded || !this.rendition) return;
+
+        const baseTheme = THEMES[this.epubSettings.theme] || THEMES.dark;
+        const themeRules = {
+            body: {
+                color: baseTheme.body.color,
+                background: baseTheme.body.background,
+                'line-height': `${this.epubSettings.lineHeight} !important`,
+                padding: `0 ${this.epubSettings.margin}px !important`
+            },
+            'a, p, div, li, span': {
+                'font-size': `${this.epubSettings.fontSize}% !important`,
+                'line-height': `${this.epubSettings.lineHeight} !important`
+            }
+        };
+
+        this.rendition.themes.register('default', themeRules);
+        this.rendition.themes.update('default');
+
+        if (flowChanged) {
+            this.rendition.flow(this.epubSettings.flow);
         }
 
-        this.rendition.themes.register('default', active);
-        this.rendition.themes.update('default');
+        if (columnsChanged || flowChanged) {
+            const spread = this.epubSettings.flow === 'paginated' && this.epubSettings.columns === 2 ? 'always' : 'none';
+            this.rendition.spread(spread);
+        }
+
+        const container = document.querySelector('#bookPlayerContainer');
+        if (container) {
+            container.style.backgroundColor = baseTheme.body.background;
+        }
+
+        this.mountBookOsd();
     }
 
     toggleFullscreen() {
         const player = document.querySelector('#bookPlayerContainer');
 
         // needs to be executed with a slight delay to give NativeShell time to process the request
-        setTimeout(() => this.rendition.resize(player.clientWidth, player.clientHeight), 200);
+        setTimeout(() => this.rendition?.resize(player.clientWidth, player.clientHeight), 200);
     }
 
     rotateTheme() {
-        this.setTheme(THEME_ORDER[(THEME_ORDER.indexOf(this.theme) + 1) % THEME_ORDER.length], this.fontSize);
+        const nextTheme = THEME_ORDER[(THEME_ORDER.indexOf(this.epubSettings.theme) + 1) % THEME_ORDER.length];
+        this.applyEpubSettings({ ...this.epubSettings, theme: nextTheme });
     }
 
     increaseFontSize() {
-        if (this.fontSize === FONT_SIZES[FONT_SIZES.length - 1]) return;
-
-        this.setTheme(this.theme, FONT_SIZES[(FONT_SIZES.indexOf(this.fontSize ?? 'medium') + 1)]);
+        const next = Math.min(180, this.epubSettings.fontSize + 10);
+        this.applyEpubSettings({ ...this.epubSettings, fontSize: next });
     }
 
     decreaseFontSize() {
-        if (this.fontSize === FONT_SIZES[0]) return;
-
-        this.setTheme(this.theme, FONT_SIZES[(FONT_SIZES.indexOf(this.fontSize ?? 'medium') - 1)]);
+        const next = Math.max(75, this.epubSettings.fontSize - 10);
+        this.applyEpubSettings({ ...this.epubSettings, fontSize: next });
     }
 
     previous(e) {
@@ -278,31 +336,50 @@ export class BookPlayer {
     }
 
     createMediaElement(options) {
-        let elem = this.mediaElement;
-        if (elem) {
-            return elem;
+        if (this.mediaElement && this.mediaElement.isConnected && this.mediaElement.classList.contains('opened')) {
+            this.item = options.items[0];
+            this.mountBookOsd();
+            return this.mediaElement;
         }
 
-        elem = document.getElementById('bookPlayer');
-        if (!elem) {
-            elem = dialogHelper.createDialog({
-                exitAnimationDuration: 400,
-                size: 'fullscreen',
-                autoFocus: false,
-                scrollY: false,
-                exitAnimation: 'fadeout',
-                removeOnClose: true
-            });
-
-            elem.id = 'bookPlayer';
-            elem.innerHTML = translateHtml(html);
-
-            dialogHelper.open(elem);
+        const stale = document.getElementById('bookPlayer');
+        if (stale) {
+            stale.removeEventListener('close', this.onDialogClosed);
+            stale.remove();
         }
+        this.bookOsdController?.unmount();
+        this.bookOsdController = null;
+
+        const elem = dialogHelper.createDialog({
+            exitAnimationDuration: 250,
+            size: 'fullscreen',
+            autoFocus: false,
+            scrollY: false,
+            exitAnimation: 'fadeout',
+            removeOnClose: true
+        });
+
+        elem.id = 'bookPlayer';
+        elem.innerHTML = translateHtml(html);
+        elem.addEventListener('close', this.onDialogClosed);
+        window.addEventListener('popstate', this.onDialogClosed);
+
+        dialogHelper.open(elem);
 
         this.mediaElement = elem;
-        this.unmountBookOsd = renderComponent(BookOsd, {
-            item: options.items[0],
+        this.item = options.items[0];
+        this.mountBookOsd();
+
+        return elem;
+    }
+
+    mountBookOsd() {
+        if (!this.mediaElement || !this.item) return;
+        const mountNode = this.mediaElement.querySelector('#bookOsdMount');
+        if (!mountNode) return;
+
+        const props = {
+            item: this.item,
             onExit: this.onDialogClosed,
             onPrevious: this.previous,
             onNext: this.next,
@@ -310,10 +387,16 @@ export class BookPlayer {
             onRotateTheme: this.rotateTheme,
             onDecreaseFontSize: this.decreaseFontSize,
             onIncreaseFontSize: this.increaseFontSize,
-            onToggleFullscreen: this.toggleFullscreen
-        }, elem.querySelector('#bookOsdMount'));
+            onToggleFullscreen: this.toggleFullscreen,
+            epubSettings: this.epubSettings,
+            onEpubSettingsChange: this.applyEpubSettings
+        };
 
-        return elem;
+        if (this.bookOsdController) {
+            this.bookOsdController.update(props);
+        } else {
+            this.bookOsdController = mountComponent(BookOsd, props, mountNode);
+        }
     }
 
     setCurrentSrc(elem, options) {
@@ -341,8 +424,8 @@ export class BookPlayer {
                 const rendition = book.renderTo('bookPlayerContainer', {
                     width: '100%',
                     height: '100%',
-                    // TODO: Add option for scrolled-doc
-                    flow: 'paginated'
+                    flow: this.epubSettings.flow,
+                    spread: this.epubSettings.flow === 'paginated' && this.epubSettings.columns === 2 ? 'always' : 'none'
                 });
 
                 this.currentSrc = () => downloadHref;
@@ -370,7 +453,7 @@ export class BookPlayer {
                             Events.trigger(this, 'pause');
                         });
 
-                        this.setTheme(this.theme, this.fontSize);
+                        this.applyEpubSettings(this.epubSettings);
                         loading.hide();
                         return resolve();
                     });
@@ -387,7 +470,7 @@ export class BookPlayer {
     }
 
     canPlayItem(item) {
-        return item.Path?.endsWith('epub');
+        return (item.Path || '').toLowerCase().endsWith('.epub');
     }
 }
 

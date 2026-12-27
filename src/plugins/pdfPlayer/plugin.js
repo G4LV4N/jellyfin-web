@@ -11,7 +11,7 @@ import { ServerConnections } from 'lib/jellyfin-apiclient';
 import screenSaverManager from 'scripts/screensavermanager';
 import Events from '../../utils/events.ts';
 import BookOsd from '../bookPlayer/BookOsd/BookOsd';
-import { renderComponent } from '../../utils/reactUtils';
+import { mountComponent } from '../../utils/reactUtils';
 
 import 'material-design-icons-iconfont';
 import './style.scss';
@@ -32,6 +32,7 @@ export class PdfPlayer {
     }
 
     play(options) {
+        this.isStopping = false;
         this.progress = 0;
         this.loaded = false;
         this.cancellationToken = false;
@@ -45,27 +46,37 @@ export class PdfPlayer {
     }
 
     stop() {
-        this.unbindEvents();
-        this.unmountBookOsd?.();
-        screenSaverManager.unblock();
+        if (this.isStopping) return;
+        this.isStopping = true;
 
-        const stopInfo = {
-            src: this.item
-        };
+        try {
+            this.unbindEvents();
+            window.removeEventListener('popstate', this.onDialogClosed);
+            this.bookOsdController?.unmount();
+            this.bookOsdController = null;
+            screenSaverManager.unblock();
 
-        Events.trigger(this, 'stopped', [stopInfo]);
+            const stopInfo = {
+                src: this.item
+            };
 
-        const elem = this.mediaElement;
-        if (elem) {
-            dialogHelper.close(elem);
+            Events.trigger(this, 'stopped', [stopInfo]);
+
+            const elem = this.mediaElement;
             this.mediaElement = null;
+            if (elem) {
+                elem.removeEventListener('close', this.onDialogClosed);
+                dialogHelper.close(elem);
+            }
+
+            // hide loading animation
+            loading.hide();
+
+            // cancel page render
+            this.cancellationToken = true;
+        } finally {
+            this.isStopping = false;
         }
-
-        // hide loading animation
-        loading.hide();
-
-        // cancel page render
-        this.cancellationToken = true;
     }
 
     destroy() {
@@ -155,38 +166,70 @@ export class PdfPlayer {
     }
 
     createMediaElement(options) {
-        let elem = this.mediaElement;
-        if (elem) {
-            return elem;
+        if (this.mediaElement && this.mediaElement.isConnected && this.mediaElement.classList.contains('opened')) {
+            this.item = options.items[0];
+            this.mountBookOsd();
+            return this.mediaElement;
         }
 
-        elem = document.getElementById('pdfPlayer');
-        if (!elem) {
-            elem = dialogHelper.createDialog({
-                exitAnimationDuration: 400,
-                size: 'fullscreen',
-                autoFocus: false,
-                scrollY: false,
-                exitAnimation: 'fadeout',
-                removeOnClose: true
-            });
-
-            elem.id = 'pdfPlayer';
-            elem.innerHTML = '<div id="bookOsdMount"></div><div id="container"><canvas id="canvas"></canvas></div>';
-
-            dialogHelper.open(elem);
+        const stale = document.getElementById('pdfPlayer');
+        if (stale) {
+            stale.removeEventListener('close', this.onDialogClosed);
+            stale.remove();
         }
+        this.bookOsdController?.unmount();
+        this.bookOsdController = null;
+
+        const elem = dialogHelper.createDialog({
+            exitAnimationDuration: 250,
+            size: 'fullscreen',
+            autoFocus: false,
+            scrollY: false,
+            exitAnimation: 'fadeout',
+            removeOnClose: true
+        });
+
+        elem.id = 'pdfPlayer';
+        elem.innerHTML = '<div id="bookOsdMount"></div><div id="container"><canvas id="canvas"></canvas></div>';
+        elem.addEventListener('close', this.onDialogClosed);
+        window.addEventListener('popstate', this.onDialogClosed);
+
+        dialogHelper.open(elem);
 
         this.mediaElement = elem;
-        this.unmountBookOsd = renderComponent(BookOsd, {
-            item: options.items[0],
+        this.item = options.items[0];
+        this.mountBookOsd();
+
+        return elem;
+    }
+
+    mountBookOsd() {
+        if (!this.mediaElement || !this.item) return;
+        const mountNode = this.mediaElement.querySelector('#bookOsdMount');
+        if (!mountNode) return;
+
+        const props = {
+            item: this.item,
             onExit: this.onDialogClosed,
             onPrevious: this.previous,
             onNext: this.next,
-            onToggleFullscreen: this.toggleFullscreen
-        }, elem.querySelector('#bookOsdMount'));
+            onToggleFullscreen: this.toggleFullscreen,
+            currentPage: this.progress,
+            totalPages: this.book ? this.duration() : 0,
+            onSeekPage: (pageIdx) => {
+                const clamped = Math.max(0, Math.min(this.duration() - 1, Number(pageIdx)));
+                this.progress = clamped;
+                this.loadPage(clamped + 1);
+                this.mountBookOsd();
+                Events.trigger(this, 'pause');
+            }
+        };
 
-        return elem;
+        if (this.bookOsdController) {
+            this.bookOsdController.update(props);
+        } else {
+            this.bookOsdController = mountComponent(BookOsd, props, mountNode);
+        }
     }
 
     setCurrentSrc(elem, options) {
@@ -233,6 +276,7 @@ export class PdfPlayer {
                 } else {
                     this.loadPage(1);
                 }
+                this.mountBookOsd();
             });
         });
     }
@@ -241,6 +285,7 @@ export class PdfPlayer {
         if (this.progress === this.duration() - 1) return;
         this.loadPage(this.progress + 2);
         this.progress = this.progress + 1;
+        this.mountBookOsd();
 
         Events.trigger(this, 'pause');
     }
@@ -249,6 +294,7 @@ export class PdfPlayer {
         if (this.progress === 0) return;
         this.loadPage(this.progress);
         this.progress = this.progress - 1;
+        this.mountBookOsd();
 
         Events.trigger(this, 'pause');
     }
@@ -262,7 +308,7 @@ export class PdfPlayer {
         const pages = [prefix + number];
         for (let i = 1; i <= pad; i++) {
             if (number - i > 0) pages.push(prefix + (number - i));
-            if (number + i < this.duration()) pages.push(prefix + (number + i));
+            if (number + i <= this.duration()) pages.push(prefix + (number + i));
         }
 
         // load any missing pages in the cache

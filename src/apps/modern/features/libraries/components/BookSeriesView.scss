@@ -1,0 +1,240 @@
+.bookSeriesView {
+    padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 4rem;
+    color: var(--jf-palette-text-primary, #f5f5f5);
+}
+
+.bookSeriesStatus {
+    padding: 2rem;
+    text-align: center;
+    color: var(--jf-palette-text-secondary, rgba(255, 255, 255, 0.72));
+}
+
+.bookSeriesGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+    gap: 1.25rem;
+}
+
+.bookSeriesCard {
+    appearance: none;
+    border: 1px solid var(--jf-palette-divider, rgba(255, 255, 255, 0.08));
+    background-color: var(--jf-palette-background-paper, rgba(24, 24, 30, 0.75));
+    color: inherit;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    transition: transform 140ms ease, border-color 140ms ease;
+
+    &:hover,
+    &:focus-visible {
+        transform: translateY(-2px);
+        border-color: var(--jf-palette-primary-main, #00a4dc);
+        outline: none;
+    }
+}
+
+.bookSeriesCoverWrap {
+    position: relative;
+    aspect-ratio: 2 / 3;
+    width: 100%;
+    background-color: var(--jf-palette-background-default, #101116);
+    overflow: hidden;
+}
+
+.bookSeriesCoverImg {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.bookSeriesUnreadBadge {
+    position: absolute;
+    top: 0.45rem;
+    right: 0.45rem;
+    min-width: 1.45rem;
+    height: 1.45rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background-color: var(--jf-palette-primary-main, #00a4dc);
+    color: var(--jf-palette-primary-contrastText, #fff);
+    font-size: 0.75rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.bookSeriesMangaBadge {
+    position: absolute;
+    bottom: 0.45rem;
+    left: 0.45rem;
+    padding: 0.15rem 0.4rem;
+    border-radius: 0.25rem;
+    background-color: rgba(0, 0, 0, 0.76);
+    color: #fff;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+}
+
+.bookSeriesProgressTrack {
+    width: 100%;
+    height: 0.25rem;
+    background-color: var(--jf-palette-divider, rgba(255, 255, 255, 0.14));
+}
+
+.bookSeriesProgressFill {
+    height: 100%;
+    background-color: var(--jf-palette-primary-main, #00a4dc);
+}
+
+.bookSeriesCardMeta {
+    padding: 0.6rem 0.7rem 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.bookSeriesCardTitle {
+    font-size: 0.92rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bookSeriesCardSub {
+    font-size: 0.78rem;
+    color: var(--jf-palette-text-secondary, rgba(255, 255, 255, 0.68));
+}
+
+.bookSeriesDrawerBackdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1005;
+    background-color: rgba(0, 0, 0, 0.6);
+    display: flex;
+    justify-content: flex-end;
+}
+
+.bookSeriesDrawerDismiss {
+    appearance: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    flex: 1;
+    cursor: pointer;
+}
+
+.bookSeriesDrawer {
+    width: min(32rem, 100vw);
+    height: 100%;
+    overflow-y: auto;
+    background-color: var(--jf-palette-background-paper, #161820);
+    color: var(--jf-palette-text-primary, #f5f5f5);
+    border-left: 1px solid var(--jf-palette-divider, rgba(255, 255, 255, 0.12));
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.bookSeriesDrawerHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.bookSeriesDrawerTitle {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+}
+
+.bookSeriesCloseBtn {
+    appearance: none;
+    border: 1px solid var(--jf-palette-divider, rgba(255, 255, 255, 0.2));
+    background: transparent;
+    color: inherit;
+    border-radius: 0.35rem;
+    padding: 0.35rem 0.7rem;
+    cursor: pointer;
+}
+
+.bookSeriesExtendedMeta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.bookSeriesMetaChip {
+    padding: 0.2rem 0.5rem;
+    border-radius: 0.3rem;
+    font-size: 0.76rem;
+    background-color: var(--jf-palette-action-hover, rgba(255, 255, 255, 0.08));
+    color: var(--jf-palette-text-secondary, rgba(255, 255, 255, 0.85));
+}
+
+.bookSeriesChapterList {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.bookSeriesChapterRow {
+    appearance: none;
+    border: 1px solid var(--jf-palette-divider, rgba(255, 255, 255, 0.1));
+    background-color: var(--jf-palette-background-default, rgba(16, 17, 22, 0.7));
+    color: inherit;
+    border-radius: 0.4rem;
+    padding: 0.6rem 0.75rem;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+
+    &:hover {
+        border-color: var(--jf-palette-primary-main, #00a4dc);
+    }
+}
+
+.bookSeriesChapterInfo {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.bookSeriesChapterTitle {
+    font-size: 0.92rem;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bookSeriesChapterMeta {
+    font-size: 0.76rem;
+    color: var(--jf-palette-text-secondary, rgba(255, 255, 255, 0.68));
+}
+
+.bookSeriesChapterStatus {
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--jf-palette-primary-main, #00a4dc);
+
+    &.is-read {
+        color: var(--jf-palette-text-secondary, rgba(255, 255, 255, 0.55));
+    }
+}
