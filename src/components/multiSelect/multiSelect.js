@@ -218,7 +218,11 @@ function showMenuForSelectedItems(e) {
             }
 
             if (user.Policy.EnableContentDownloading && appHost.supports(AppFeature.FileDownload)) {
-                // Disabled because there is no callback for this item
+                menuItems.push({
+                    name: globalize.translate('Download'),
+                    id: 'download',
+                    icon: 'file_download'
+                });
             }
 
             const includeTypes = [
@@ -311,6 +315,14 @@ function showMenuForSelectedItems(e) {
                                 hideSelections();
                                 dispatchNeedsRefresh();
                                 break;
+                            case 'download': {
+                                const api = ServerConnections.getApi(apiClient.serverId());
+                                import('../../scripts/quickDownloadHelper').then(({ queueQuickDownloadsByIds }) => {
+                                    queueQuickDownloadsByIds(apiClient, api, user, items);
+                                });
+                                hideSelections();
+                                break;
+                            }
                             case 'groupvideos':
                                 combineVersions(apiClient, items);
                                 break;

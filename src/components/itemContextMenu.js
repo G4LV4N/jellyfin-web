@@ -19,9 +19,11 @@ import * as userSettings from '../scripts/settings/userSettings';
 /** Item types that support downloading all children. */
 const DOWNLOAD_ALL_TYPES = [
     BaseItemKind.BoxSet,
+    BaseItemKind.Playlist,
     BaseItemKind.MusicAlbum,
     BaseItemKind.Season,
-    BaseItemKind.Series
+    BaseItemKind.Series,
+    BaseItemKind.Folder
 ];
 
 function getDeleteLabel(type) {
@@ -191,8 +193,7 @@ export async function getCommands(options) {
             });
         }
 
-        // Books are promoted to major download Button and therefor excluded in the context menu
-        if (item.CanDownload && item.Type !== 'Book') {
+        if (item.CanDownload) {
             commands.push({
                 name: globalize.translate('Download'),
                 id: 'download',
@@ -422,61 +423,15 @@ function executeCommand(item, id, options) {
                         itemId,
                         serverId,
                         title: item.Name,
-                        filename: item.Path.replace(/^.*[\\/]/, '')
+                        filename: (item.Path || item.Name || itemId).replace(/^.*[\\/]/, '')
                     }]);
                     getResolveFunction(getResolveFunction(resolve, id), id)();
                 });
                 break;
             case 'downloadall': {
-                const downloadItems = items => {
-                    import('../scripts/fileDownloader').then((fileDownloader) => {
-                        const downloads = items
-                            .filter(i => i.CanDownload)
-                            .map(i => {
-                                const url = getLibraryApi(api).getDownloadUrl({ itemId: i.Id });
-                                return {
-                                    url,
-                                    item: i,
-                                    itemId: i.Id,
-                                    serverId,
-                                    title: i.Name,
-                                    filename: i.Path.replace(/^.*[\\/]/, '')
-                                };
-                            });
-
-                        fileDownloader.download(downloads);
-                    });
-                };
-                const downloadSeasons = seasons => {
-                    Promise.all(seasons.map(seasonItem => {
-                        return apiClient.getEpisodes(seasonItem.SeriesId, {
-                            seasonId: seasonItem.Id,
-                            userId: options.user.Id,
-                            Fields: 'CanDownload,Path'
-                        });
-                    }
-                    )).then(seasonData => {
-                        downloadItems(seasonData.map(season => season.Items).flat());
-                    });
-                };
-
-                switch (item.Type) {
-                    case BaseItemKind.BoxSet:
-                    case BaseItemKind.MusicAlbum:
-                        apiClient.getItems(options.user.Id, {
-                            ParentId: item.Id,
-                            Fields: 'CanDownload,Path'
-                        }).then(({ Items }) => downloadItems(Items));
-                        break;
-                    case BaseItemKind.Season:
-                        downloadSeasons([item]);
-                        break;
-                    case BaseItemKind.Series:
-                        apiClient.getSeasons(item.Id, {
-                            userId: options.user.Id,
-                            Fields: 'ItemCounts'
-                        }).then(seasons => downloadSeasons(seasons.Items));
-                }
+                import('../scripts/quickDownloadHelper').then(({ queueQuickDownloads }) => {
+                    queueQuickDownloads(apiClient, api, options.user, [item]);
+                });
 
                 getResolveFunction(getResolveFunction(resolve, id), id)();
                 break;
