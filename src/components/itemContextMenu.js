@@ -15,6 +15,13 @@ import itemHelper, { canEditPlaylist } from './itemHelper';
 import { playbackManager } from './playback/playbackmanager';
 import toast from './toast/toast';
 import * as userSettings from '../scripts/settings/userSettings';
+import {
+    deleteOfflineItemOnDevice,
+    getContainerDownloadStatus,
+    hasDeviceOfflineBridge,
+    isItemDownloadedOnDevice,
+    openOfflineItemOnDevice
+} from '../scripts/deviceDownloads';
 
 /** Item types that support downloading all children. */
 const DOWNLOAD_ALL_TYPES = [
@@ -186,18 +193,51 @@ export async function getCommands(options) {
     if (appHost.supports(AppFeature.FileDownload)) {
         // CanDownload should probably be updated to return true for these items?
         if (user.Policy.EnableContentDownloading && DOWNLOAD_ALL_TYPES.includes(item.Type)) {
+            let containerLabel = globalize.translate('DownloadAll');
+            let containerCmdId = 'downloadall';
+            let containerIcon = 'file_download';
+
+            if (hasDeviceOfflineBridge()) {
+                const lookupClient = options.apiClient || ServerConnections.getApiClient(item.ServerId || options.serverId);
+                if (lookupClient) {
+                    try {
+                        const childRes = await lookupClient.getItems(user.Id, {
+                            ParentId: item.Id,
+                            Recursive: true,
+                            Fields: 'CanDownload'
+                        });
+                        const leafIds = (childRes?.Items || [])
+                            .filter(i => !i.IsFolder && i.CanDownload)
+                            .map(i => i.Id);
+                        if (leafIds.length > 0) {
+                            const status = getContainerDownloadStatus(leafIds);
+                            if (status.allDownloaded) {
+                                containerLabel = `Downloaded on this device (${status.downloaded}/${status.total})`;
+                                containerCmdId = 'downloadall-on-device';
+                                containerIcon = 'download_done';
+                            } else if (status.partiallyDownloaded) {
+                                containerLabel = `Download (${status.downloaded}/${status.total} on device)`;
+                            }
+                        }
+                    } catch {
+                        // Keep default DownloadAll label if lookup fails.
+                    }
+                }
+            }
+
             commands.push({
-                name: globalize.translate('DownloadAll'),
-                id: 'downloadall',
-                icon: 'file_download'
+                name: containerLabel,
+                id: containerCmdId,
+                icon: containerIcon
             });
         }
 
         if (item.CanDownload) {
+            const downloadedLocally = isItemDownloadedOnDevice(item.Id);
             commands.push({
-                name: globalize.translate('Download'),
-                id: 'download',
-                icon: 'file_download'
+                name: downloadedLocally ? 'Downloaded on this device' : globalize.translate('Download'),
+                id: downloadedLocally ? 'downloaded-on-device' : 'download',
+                icon: downloadedLocally ? 'download_done' : 'file_download'
             });
 
             commands.push({
@@ -414,6 +454,28 @@ function executeCommand(item, id, options) {
                     }).then(getResolveFunction(resolve, id, true), getResolveFunction(resolve, id));
                 });
                 break;
+            case 'downloaded-on-device': {
+                actionsheet.show({
+                    title: item.Name || 'Downloaded',
+                    items: [
+                        { name: 'Open Offline', id: 'open-offline', icon: 'offline_pin' },
+                        { name: 'Remove from Device', id: 'remove-offline', icon: 'delete' }
+                    ]
+                }).then(choice => {
+                    if (choice === 'open-offline') {
+                        openOfflineItemOnDevice(itemId);
+                    } else if (choice === 'remove-offline') {
+                        deleteOfflineItemOnDevice(itemId);
+                    }
+                }).catch(() => {});
+                getResolveFunction(resolve, id)();
+                break;
+            }
+            case 'downloadall-on-device': {
+                toast('All items in this folder are already downloaded on this device.');
+                getResolveFunction(resolve, id)();
+                break;
+            }
             case 'download':
                 import('../scripts/fileDownloader').then((fileDownloader) => {
                     const url = getLibraryApi(api).getDownloadUrl({ itemId });

@@ -57,6 +57,14 @@ function getAllSectionsToShow(userSettings) {
 }
 
 export function loadSections(elem, apiClient, user, userSettings) {
+    if (!elem._myJellyfinRefreshBound) {
+        elem._myJellyfinRefreshBound = true;
+        window.addEventListener('myjellyfin-refresh-home', () => {
+            if (elem.isConnected) {
+                loadSections(elem, apiClient, user, userSettings);
+            }
+        });
+    }
     const api = ServerConnections.getApi(apiClient.serverId());
     const userId = user.Id || apiClient.getCurrentUserId();
     return queryClient

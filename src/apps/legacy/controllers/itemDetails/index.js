@@ -35,6 +35,12 @@ import datetime from 'scripts/datetime';
 import dom from 'utils/dom';
 import { renderComponent } from 'utils/reactUtils';
 import { download } from 'scripts/fileDownloader';
+import {
+    deleteOfflineItemOnDevice,
+    isItemDownloadedOnDevice,
+    openOfflineItemOnDevice,
+    subscribeDeviceDownloadsChanged
+} from 'scripts/deviceDownloads';
 import libraryMenu from 'scripts/libraryMenu';
 import * as userSettings from 'scripts/settings/userSettings';
 import Dashboard from 'utils/dashboard';
@@ -670,7 +676,24 @@ function reloadFromItem(instance, page, params, item, user) {
         hideAll(page, 'btnDownload', true);
     }
 
+    syncDownloadButtonState(page, item);
+
     autoFocus(page);
+}
+
+function syncDownloadButtonState(page, item) {
+    if (!page || !item?.Id) return;
+    const isLocal = isItemDownloadedOnDevice(item.Id);
+    const buttons = page.querySelectorAll('.btnDownload');
+    buttons.forEach(btn => {
+        btn.classList.toggle('myjellyfin-downloaded-btn', isLocal);
+        btn.setAttribute('title', isLocal ? 'Downloaded on this device' : globalize.translate('Download'));
+        const icon = btn.querySelector('.material-icons');
+        if (icon) {
+            icon.classList.toggle('file_download', !isLocal);
+            icon.classList.toggle('download_done', isLocal);
+        }
+    });
 }
 
 function logoImageUrl(item, apiClient, options) {
@@ -2037,6 +2060,26 @@ export default function (view, params) {
     }
 
     function onDownloadClick() {
+        if (isItemDownloadedOnDevice(currentItem.Id)) {
+            import('components/actionSheet/actionSheet').then(({ default: actionSheet }) => {
+                actionSheet.show({
+                    title: currentItem.Name || 'Downloaded',
+                    items: [
+                        { name: 'Open Offline', id: 'open-offline', icon: 'offline_pin' },
+                        { name: 'Remove from Device', id: 'remove-offline', icon: 'delete' }
+                    ]
+                }).then(choice => {
+                    if (choice === 'open-offline') {
+                        openOfflineItemOnDevice(currentItem.Id);
+                    } else if (choice === 'remove-offline') {
+                        deleteOfflineItemOnDevice(currentItem.Id);
+                        syncDownloadButtonState(view, currentItem);
+                    }
+                }).catch(() => {});
+            });
+            return;
+        }
+
         const api = ServerConnections.getApi(currentItem.ServerId);
         if (!api) {
             console.error('[ItemDetails] no Api instance available for server', currentItem.ServerId);
@@ -2050,7 +2093,7 @@ export default function (view, params) {
             itemId: currentItem.Id,
             serverId: currentItem.ServerId,
             title: currentItem.Name,
-            filename: currentItem.Path.replace(/^.*[\\/]/, '')
+            filename: (currentItem.Path || currentItem.Name || currentItem.Id).replace(/^.*[\\/]/, '')
         }]);
     }
 
@@ -2120,6 +2163,10 @@ export default function (view, params) {
         bindAll(view, '.btnCancelSeriesTimer', 'click', onCancelSeriesTimerClick);
         bindAll(view, '.btnCancelTimer', 'click', onCancelTimerClick);
         bindAll(view, '.btnDownload', 'click', onDownloadClick);
+        const unsubscribeDownloads = subscribeDeviceDownloadsChanged(() => {
+            if (currentItem) syncDownloadButtonState(view, currentItem);
+        });
+        view.addEventListener('viewdestroy', unsubscribeDownloads, { once: true });
         view.querySelector('.trackSelections').addEventListener('submit', onTrackSelectionsSubmit);
         view.querySelector('.btnSplitVersions').addEventListener('click', function () {
             splitVersions(self, view, apiClient, params);

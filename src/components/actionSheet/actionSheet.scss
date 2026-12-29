@@ -142,3 +142,29 @@
         right: 0.5em;
     }
 }
+
+/* MyJellyfin: device-local red highlight for items already downloaded on THIS device */
+.actionSheetMenuItem[data-id="downloaded-on-device"],
+.actionSheetMenuItem[data-id="downloadall-on-device"] {
+    color: #ff5a5f !important;
+
+    .actionsheetMenuItemIcon {
+        color: #ff5a5f !important;
+    }
+}
+
+.myjellyfin-downloaded-btn {
+    background-color: #d9383a !important;
+    color: #ffffff !important;
+
+    .material-icons,
+    svg {
+        color: #ffffff !important;
+        fill: #ffffff !important;
+    }
+}
+
+.myjellyfin-downloaded-btn:hover,
+.myjellyfin-downloaded-btn:focus {
+    background-color: #c12b2d !important;
+}

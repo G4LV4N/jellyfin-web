@@ -3,6 +3,7 @@ import { getLibraryApi } from '@jellyfin/sdk/lib/utils/api/library-api';
 
 import confirm from '../components/confirm/confirm';
 import toast from '../components/toast/toast';
+import { getDownloadedIdSet, hasDeviceOfflineBridge } from './deviceDownloads';
 import shell from './shell';
 
 const DOWNLOAD_FIELDS = 'CanDownload,Path,SeriesName,ParentId,Overview,Genres';
@@ -156,39 +157,55 @@ function triggerSequentialBrowserDownloads(downloads) {
 export async function queueQuickDownloads(apiClient, api, user, items) {
     const { downloads, skippedCount } = await expandItemsForDownload(apiClient, api, user, items);
 
-    if (downloads.length === 0) {
-        toast('No downloadable items found.');
-        return { queuedCount: 0, skippedCount };
+    const hasBridge = hasDeviceOfflineBridge();
+    const localIds = hasBridge ? getDownloadedIdSet() : new Set();
+    let alreadyOnDevice = 0;
+    const filteredDownloads = hasBridge
+        ? downloads.filter(entry => {
+            const norm = String(entry.itemId || '').replace(/-/g, '').toLowerCase();
+            if (norm && localIds.has(norm)) {
+                alreadyOnDevice += 1;
+                return false;
+            }
+            return true;
+        })
+        : downloads;
+
+    if (filteredDownloads.length === 0) {
+        toast(alreadyOnDevice > 0
+            ? `${alreadyOnDevice} item(s) already on this device.`
+            : 'No downloadable items found.');
+        return { queuedCount: 0, skippedCount, alreadyOnDevice };
     }
 
     // Native app bridge (MyJellyfin Android routes straight into DownloadManager/DownloadQueue).
-    if (shell.downloadFiles(downloads)) {
-        const msg = skippedCount > 0
-            ? `Queued ${downloads.length} item(s) for download (${skippedCount} skipped).`
-            : `Queued ${downloads.length} item(s) for download.`;
-        toast(msg);
-        return { queuedCount: downloads.length, skippedCount };
+    if (shell.downloadFiles(filteredDownloads)) {
+        const parts = [`Queued ${filteredDownloads.length} item(s) for download`];
+        if (alreadyOnDevice > 0) parts.push(`${alreadyOnDevice} already on this device`);
+        if (skippedCount > 0) parts.push(`${skippedCount} skipped`);
+        toast(`${parts.join(' • ')}.`);
+        return { queuedCount: filteredDownloads.length, skippedCount, alreadyOnDevice };
     }
 
     // Desktop browser fallback: warn gently if many files are selected so pop-up blockers do not break it.
-    if (downloads.length > DESKTOP_WARN_THRESHOLD) {
+    if (filteredDownloads.length > DESKTOP_WARN_THRESHOLD) {
         try {
             await confirm({
                 title: 'Download Multiple Files',
-                text: `This will start ${downloads.length} sequential file downloads in your browser. If your browser blocks multiple downloads, allow them for this site and try again.`,
+                text: `This will start ${filteredDownloads.length} sequential file downloads in your browser. If your browser blocks multiple downloads, allow them for this site and try again.`,
                 confirmText: 'Download All'
             });
         } catch {
-            return { queuedCount: 0, skippedCount };
+            return { queuedCount: 0, skippedCount, alreadyOnDevice: 0 };
         }
     }
 
-    triggerSequentialBrowserDownloads(downloads);
+    triggerSequentialBrowserDownloads(filteredDownloads);
     const msg = skippedCount > 0
-        ? `Started ${downloads.length} download(s) (${skippedCount} skipped).`
-        : `Started ${downloads.length} download(s).`;
+        ? `Started ${filteredDownloads.length} download(s) (${skippedCount} skipped).`
+        : `Started ${filteredDownloads.length} download(s).`;
     toast(msg);
-    return { queuedCount: downloads.length, skippedCount };
+    return { queuedCount: filteredDownloads.length, skippedCount, alreadyOnDevice: 0 };
 }
 
 export async function queueQuickDownloadsByIds(apiClient, api, user, itemIds) {
