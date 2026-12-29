@@ -13,7 +13,8 @@ export type HomeCarouselKind =
     | 'Favorites'
     | 'Collections'
     | 'Playlists'
-    | 'ContinueReading';
+    | 'ContinueReading'
+    | 'ContinueListening';
 
 export interface HomeMyMediaItemDto {
     Id: string;
@@ -60,7 +61,8 @@ export const CAROUSEL_KIND_LABELS: Record<HomeCarouselKind, string> = {
     Favorites: 'Favorites',
     Collections: 'Collections',
     Playlists: 'Playlists',
-    ContinueReading: 'Continue Reading'
+    ContinueReading: 'Continue Reading',
+    ContinueListening: 'Continue Listening'
 };
 
 export const ADDABLE_CAROUSEL_KINDS: HomeCarouselKind[] = [

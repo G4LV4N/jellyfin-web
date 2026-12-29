@@ -9,6 +9,7 @@ import cardBuilder from 'components/cardbuilder/cardBuilder';
 import { getBackdropShape, getPortraitShape } from 'components/cardbuilder/utils/shape';
 import globalize from 'lib/globalize';
 import ServerConnections from 'lib/jellyfin-apiclient/ServerConnections';
+import { type HomeCarouselKind, queryHomeSection } from 'utils/homeLayoutApi';
 import { queryClient } from 'utils/query/queryClient';
 import type { UserSettings } from 'scripts/settings/userSettings';
 
@@ -16,10 +17,11 @@ import type { SectionContainerElement, SectionOptions } from './section';
 
 const dataMonitorHints: Record<string, string> = {
     Audio: 'audioplayback,markplayed',
+    Book: 'markplayed',
     Video: 'videoplayback,markplayed'
 };
 
-const foldedKindByMediaType: Partial<Record<MediaType, string>> = {
+const foldedKindByMediaType: Partial<Record<MediaType, HomeCarouselKind>> = {
     Video: 'ContinueWatching',
     Book: 'ContinueReading',
     Audio: 'ContinueListening'
@@ -36,9 +38,8 @@ function getItemsToResumeFn(
         const foldedKind = foldedKindByMediaType[mediaType];
 
         if (foldedKind && api) {
-            return api.axiosInstance
-                .get(api.getUri('/HomeLayout/Query', { kind: foldedKind, limit }))
-                .then(res => res.data?.Items || [])
+            return queryHomeSection(api, { kind: foldedKind, limit })
+                .then(res => res.Items || [])
                 .catch(() => {
                     const options = {
                         userId: apiClient.getCurrentUserId(),
