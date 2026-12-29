@@ -302,7 +302,6 @@ function getSectionOptionList() {
         { value: 'resumeaudio', label: globalize.translate('HeaderContinueListening') },
         { value: 'resumebook', label: globalize.translate('HeaderContinueReading') },
         { value: 'latestmedia', label: globalize.translate('HeaderLatestMedia') },
-        { value: 'nextup', label: globalize.translate('NextUp') },
         { value: 'livetv', label: globalize.translate('LiveTV') },
         { value: 'recentlyreleasedmovies', label: 'Recently Released Movies' },
         { value: 'recentlyreleasedtv', label: 'Recently Released TV (Episodes)' },
@@ -383,12 +382,15 @@ function updateHomeSectionValues(context, userSettings) {
     for (let i = 1; i <= numConfigurableSections; i++) {
         const select = context.querySelector(`#selectHomeSection${i}`);
         const defaultValue = homeSections.getDefaultSection(i - 1);
-        const userValue = userSettings.get(`homesection${i - 1}`);
+        const rawUserValue = userSettings.get(`homesection${i - 1}`);
+        const userValue = rawUserValue === 'nextup' ? 'none' : rawUserValue;
 
         if (userValue && select.querySelector(`option[value="${userValue}"]`)) {
             select.value = userValue;
-        } else {
+        } else if (select.querySelector(`option[value="${defaultValue}"]`)) {
             select.value = defaultValue;
+        } else {
+            select.value = 'none';
         }
     }
 

@@ -62,6 +62,11 @@
 }
 
 .countIndicator {
+    width: auto;
+    min-width: 2em;
+    padding: 0 0.45em;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
     border-radius: 100em;
     display: flex;
     align-items: center;

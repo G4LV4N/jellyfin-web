@@ -31,13 +31,28 @@ export function getDefaultSection(index) {
 }
 
 function getAllSectionsToShow(userSettings) {
-    const sections = [];
+    const rawSections = [];
     for (let i = 0, length = MAX_SECTIONS; i < length; i++) {
         let section = userSettings.get('homesection' + i) || getDefaultSection(i);
         if (section === 'folders') {
             section = getDefaultSection(0);
         }
 
+        rawSections.push(section);
+    }
+
+    // Fold standalone Next Up out cleanly; ensure Continue Watching is present if Next Up was configured.
+    const hasResume = rawSections.includes(HomeSectionType.Resume);
+    let insertedResume = false;
+    const sections = [];
+    for (const section of rawSections) {
+        if (section === HomeSectionType.NextUp) {
+            if (!hasResume && !insertedResume) {
+                sections.push(HomeSectionType.Resume);
+                insertedResume = true;
+            }
+            continue;
+        }
         sections.push(section);
     }
 
@@ -164,7 +179,9 @@ function loadSection(page, apiClient, user, userSettings, userViews, section, in
         case HomeSectionType.LiveTv:
             return loadLiveTV(elem, apiClient, user, options);
         case HomeSectionType.NextUp:
-            loadNextUp(elem, apiClient, userSettings, options);
+            // Next Up is folded into Continue Watching / Reading / Listening.
+            elem.innerHTML = '';
+            elem.classList.add('hide');
             break;
         case HomeSectionType.Resume:
             loadResume(elem, apiClient, 'HeaderContinueWatching', 'Video', userSettings, options);

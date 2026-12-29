@@ -19,6 +19,12 @@ const dataMonitorHints: Record<string, string> = {
     Video: 'videoplayback,markplayed'
 };
 
+const foldedKindByMediaType: Partial<Record<MediaType, string>> = {
+    Video: 'ContinueWatching',
+    Book: 'ContinueReading',
+    Audio: 'ContinueListening'
+};
+
 function getItemsToResumeFn(
     apiClient: ApiClient,
     mediaType: MediaType,
@@ -26,7 +32,30 @@ function getItemsToResumeFn(
 ) {
     return function () {
         const api = ServerConnections.getApi(apiClient.serverId());
-        const limit = enableOverflow ? 12 : 5;
+        const limit = enableOverflow ? 16 : 8;
+        const foldedKind = foldedKindByMediaType[mediaType];
+
+        if (foldedKind && api) {
+            return api.axiosInstance
+                .get(api.getUri('/HomeLayout/Query', { kind: foldedKind, limit }))
+                .then(res => res.data?.Items || [])
+                .catch(() => {
+                    const options = {
+                        userId: apiClient.getCurrentUserId(),
+                        limit,
+                        fields: [ ItemFields.PrimaryImageAspectRatio ],
+                        imageTypeLimit: 1,
+                        enableImageTypes: [
+                            ImageType.Primary,
+                            ImageType.Backdrop,
+                            ImageType.Thumb
+                        ],
+                        enableTotalRecordCount: false,
+                        mediaTypes: [ mediaType ]
+                    };
+                    return queryClient.fetchQuery(getResumeItemsQuery(api, options));
+                });
+        }
 
         const options = {
             userId: apiClient.getCurrentUserId(),

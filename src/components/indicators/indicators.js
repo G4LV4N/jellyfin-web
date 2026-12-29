@@ -100,7 +100,7 @@ export function getChildCountIndicatorHtml(item, options) {
 }
 
 function formatCountIndicator(count) {
-    return count >= 100 ? '99+' : count.toString();
+    return Math.max(0, Math.trunc(count)).toString();
 }
 
 export function getTimerIndicator(item) {

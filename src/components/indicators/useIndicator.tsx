@@ -65,7 +65,7 @@ const enablePlayedIndicator = (item: ItemDto) => {
 };
 
 const formatCountIndicator = (count: number) => {
-    return count >= 100 ? '99+' : count.toString();
+    return Math.max(0, Math.trunc(count)).toString();
 };
 
 const useIndicator = (item: ItemDto) => {
